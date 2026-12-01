@@ -1,0 +1,32 @@
+# GLOBY-specific overrides (layered on top of sdkconfig.defaults + sdkconfig.defaults.esp32s3)
+CONFIG_BOARD_TYPE_JIUCHUAN_GLOBY=y
+
+# SD Card (SDMMC 1-bit)
+CONFIG_SD_CARD_ENABLE=y
+CONFIG_SD_CARD_MMC_INTERFACE=y
+
+# Audio & Wake Word
+CONFIG_USE_AUDIO_PROCESSOR=y
+CONFIG_USE_AFE_WAKE_WORD=y
+CONFIG_SR_WN_WN9_HITELLY_TTS=y
+
+# Language
+CONFIG_LANGUAGE_EN_US=y
+
+# Memory & Stability (preserve Internal DMA SRAM)
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=102400
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+CONFIG_MBEDTLS_DYNAMIC_FREE_CONFIG_DATA=y
+
+# Button hold threshold (500ms min in espressif__button Kconfig; Vol+/Vol- use explicit 450ms in board code)
+CONFIG_BUTTON_LONG_PRESS_TIME_MS=500
+CONFIG_BUTTON_SHORT_PRESS_TIME_MS=120
+
+# Enable Custom Globy OTA by default on first boot
+CONFIG_DEFAULT_OTA_YES=y
+
+# MusicVisualizer transport icons
+CONFIG_LV_FONT_MONTSERRAT_20=y
+CONFIG_LV_FONT_MONTSERRAT_28=y
+CONFIG_LV_FONT_MONTSERRAT_48=y

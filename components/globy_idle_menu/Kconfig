@@ -1,0 +1,7 @@
+menu "GLOBY Idle Screen & Menu Configuration"
+    config ENABLE_IDLE_SCREEN
+        bool "Enable GLOBY Idle Screen & Main Menu"
+        default y
+        help
+            Enable flip-clock idle screen, 6-item main menu, and settings pickers.
+endmenu

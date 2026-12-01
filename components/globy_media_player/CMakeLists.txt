@@ -1,0 +1,19 @@
+idf_component_register(
+    SRCS
+        "audio_stream_player.cc"
+        "esp32_music.cc"
+        "esp32_radio.cc"
+        "esp32_sd_music.cc"
+        "lyric_manager.cc"
+    INCLUDE_DIRS "include"
+    REQUIRES
+        globy_host_if
+        globy_net_adapter
+        globy_sdcard
+        78__esp-ml307
+        espressif__esp_audio_codec
+        espressif__cjson
+        esp_http_client
+        esp_timer
+        mbedtls
+)

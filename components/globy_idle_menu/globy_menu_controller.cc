@@ -1,0 +1,1038 @@
+#include "globy_menu_controller.h"
+#include "globy_host_if.h"
+#include "globy_bridge.h"
+#include "esp32_radio.h"
+#include "esp32_sd_music.h"
+#include "general_timer.h"
+#include "qrcode_display.h"
+
+#include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <algorithm>
+#include <cctype>
+#include <ctime>
+#include <unordered_set>
+
+static const char* TAG = "GlobyMenu";
+
+namespace globy {
+
+GlobyMenuController::GlobyMenuController(IGlobyHost* host) : host_(host) {}
+
+void GlobyMenuController::Initialize() {
+    if (!idle_screen_) {
+        idle_screen_ = std::make_unique<IdleScreen>(host_);
+        idle_screen_->SetMainMenuSelectCallback([this](IdleScreen::MainMenuItem /*item*/) {
+            // Selection actions are driven directly by ActivateMainMenuSelection()
+        });
+        idle_screen_->Start();
+        ESP_LOGI(TAG, "GlobyMenuController initialized");
+    }
+}
+
+void GlobyMenuController::ResetIdleTimer() {
+    if (idle_screen_) idle_screen_->ResetTimer();
+}
+
+void GlobyMenuController::StopIdleScreen() {
+    if (idle_screen_) idle_screen_->Stop();
+}
+
+void GlobyMenuController::HideIdleScreen() {
+    if (idle_screen_) idle_screen_->HideIdleScreen();
+}
+
+void GlobyMenuController::OnDeviceStateChanged(int /*old_state*/, int /*new_state*/) {
+    if (host_ && host_->IsDeviceIdle()) {
+        ResetIdleTimer();
+    } else {
+        HideIdleScreen();
+    }
+}
+
+bool GlobyMenuController::ToggleMainMenu() {
+    if (!idle_screen_) return false;
+    if (picker_ctx_ != MenuPickerContext::None) {
+        CloseMenuPicker();
+    }
+    return idle_screen_->ToggleMainMenu();
+}
+
+bool GlobyMenuController::IsMainMenuVisible() const {
+    return idle_screen_ && idle_screen_->IsMainMenuVisible();
+}
+
+bool GlobyMenuController::MoveMainMenu(int delta) {
+    if (picker_ctx_ != MenuPickerContext::None) {
+        return MoveMenuPicker(delta);
+    }
+    if (idle_screen_ && idle_screen_->IsMainMenuVisible()) {
+        return idle_screen_->MoveMainMenu(delta);
+    }
+    return false;
+}
+
+void GlobyMenuController::CloseMenuPicker() {
+    picker_ctx_ = MenuPickerContext::None;
+    picker_title_.clear();
+    picker_items_.clear();
+    picker_map_.clear();
+    picker_index_ = 0;
+    if (idle_screen_) {
+        idle_screen_->ClearMainMenuPicker();
+    }
+}
+
+bool GlobyMenuController::OpenMenuPicker(MenuPickerContext ctx, const std::string& title,
+                                         const std::vector<std::string>& items, int initial_index,
+                                         const std::vector<int>& item_map) {
+    if (!idle_screen_ || items.empty()) return false;
+    picker_ctx_ = ctx;
+    picker_title_ = title;
+    picker_items_ = items;
+    picker_map_ = item_map;
+    picker_index_ = std::clamp(initial_index, 0, static_cast<int>(items.size()) - 1);
+    return RefreshMenuPickerDisplay();
+}
+
+bool GlobyMenuController::RefreshMenuPickerDisplay() {
+    if (!idle_screen_ || picker_items_.empty()) return false;
+    const int total = static_cast<int>(picker_items_.size());
+    std::string lines;
+
+    if (picker_ctx_ == MenuPickerContext::VolumeAdjust && host_) {
+        int vol_pct = std::clamp(host_->GetVolume(), 0, 100);
+        int knob_pos = (vol_pct * 14) / 100;
+        std::string slider = "[";
+        for (int i = 0; i < 15; ++i) {
+            if (i == knob_pos) slider += "O";
+            else if (i < knob_pos) slider += "=";
+            else slider += "-";
+        }
+        slider += "]";
+        lines = "#1E7BFF " + slider + " " + std::to_string(vol_pct) +
+                "% #\n\n#5E7E9E Vol+/Vol- to adjust\nPress Power to OK #\n";
+        return idle_screen_->SetMainMenuPicker(picker_title_, lines);
+    }
+    if (picker_ctx_ == MenuPickerContext::BrightnessAdjust && host_) {
+        int bri_pct = std::clamp(host_->GetBrightness(), 0, 100);
+        int knob_pos = (bri_pct * 14) / 100;
+        std::string slider = "[";
+        for (int i = 0; i < 15; ++i) {
+            if (i == knob_pos) slider += "O";
+            else if (i < knob_pos) slider += "=";
+            else slider += "-";
+        }
+        slider += "]";
+        lines = "#1E7BFF " + slider + " " + std::to_string(bri_pct) +
+                "% #\n\n#5E7E9E Vol+/Vol- to adjust\nPress Power to OK #\n";
+        return idle_screen_->SetMainMenuPicker(picker_title_, lines);
+    }
+
+    constexpr int kPageSize = 5;
+    const bool use_paging = (total > kPageSize);
+    const int page_start = use_paging ? (picker_index_ / kPageSize) * kPageSize : 0;
+    const int page_end = use_paging ? std::min(page_start + kPageSize, total) : total;
+
+    const bool is_dir = (picker_ctx_ == MenuPickerContext::SdDirectory);
+    const bool is_online = (picker_ctx_ == MenuPickerContext::OnlinePlaylist);
+    const bool is_alarm = (picker_ctx_ == MenuPickerContext::AlarmList);
+
+    for (int i = page_start; i < page_end; ++i) {
+        const bool selected = (i == picker_index_);
+        const int mapped = (i < static_cast<int>(picker_map_.size())) ? picker_map_[i] : i;
+
+        if (picker_ctx_ == MenuPickerContext::ThemeSettingAction) {
+            if (mapped == 0) {         // Pink / Bunny Nose
+                lines += selected ? "#F06292 > " : "#FF9AB7   ";
+            } else if (mapped == 1) {  // Orange / Tiger Cub
+                lines += selected ? "#D66A2A > " : "#F08B3A   ";
+            } else if (mapped == 2) {  // Blue Pastel / Dino Blue
+                lines += selected ? "#1E7BFF > " : "#4EA9DA   ";
+            } else if (mapped == 3) {  // Yellow / Honey Bee
+                lines += selected ? "#D4AC0D > " : "#F4D03F   ";
+            } else {                   // Back
+                lines += selected ? "#1E7BFF > " : "#5E7E9E   ";
+            }
+        } else if (is_dir || is_online) {
+            const bool is_web = (is_dir && mapped == -4) || (is_online && mapped >= 0);
+            if (is_web) {
+                lines += selected ? "#1ED760 > " : "#4EA98A   ";
+            } else {
+                lines += selected ? "#1E7BFF > " : "#4F6B88   ";
+            }
+        } else if (is_alarm) {
+            lines += selected ? "#FF7A59 > " : "#5E7E9E   ";
+        } else {
+            lines += selected ? "#1E7BFF > " : "#5E7E9E   ";
+        }
+        lines += picker_items_[i];
+        lines += " #\n";
+    }
+
+    if (use_paging) {
+        lines += "#8AA8C6 Page ";
+        lines += std::to_string((picker_index_ / kPageSize) + 1);
+        lines += "/";
+        lines += std::to_string((total + kPageSize - 1) / kPageSize);
+        lines += " #";
+    }
+
+    if (picker_ctx_ == MenuPickerContext::ThemeSettingAction &&
+        picker_index_ >= 0 && picker_index_ < static_cast<int>(picker_map_.size())) {
+        int val = picker_map_[picker_index_];
+        if (val >= 0) {
+            idle_screen_->PreviewTheme(static_cast<IdleScreen::Theme>(val));
+        } else {
+            idle_screen_->RestoreSavedTheme();
+        }
+    }
+    return idle_screen_->SetMainMenuPicker(picker_title_, lines);
+}
+
+bool GlobyMenuController::MoveMenuPicker(int delta) {
+    if (picker_ctx_ == MenuPickerContext::None || picker_items_.empty()) return false;
+
+    if (picker_ctx_ == MenuPickerContext::VolumeAdjust && host_) {
+        int vol = std::clamp(host_->GetVolume() + (delta > 0 ? 5 : -5), 0, 100);
+        host_->SetVolume(vol);
+        picker_items_[0] = "Volume: " + std::to_string(vol) + "%";
+        return RefreshMenuPickerDisplay();
+    }
+    if (picker_ctx_ == MenuPickerContext::BrightnessAdjust && host_) {
+        int br = std::clamp(host_->GetBrightness() + (delta > 0 ? 10 : -10), 10, 100);
+        host_->SetBrightness(br);
+        picker_items_[0] = "Brightness: " + std::to_string(br) + "%";
+        return RefreshMenuPickerDisplay();
+    }
+
+    const int n = static_cast<int>(picker_items_.size());
+    picker_index_ = (picker_index_ + (delta >= 0 ? 1 : -1) + n) % n;
+    return RefreshMenuPickerDisplay();
+}
+
+bool GlobyMenuController::OpenSdDirectoryPicker() {
+    auto* sd = GlobyBridge::GetInstance().GetSdMusic();
+    std::vector<std::string> items;
+    std::vector<int> map;
+    sd_picker_dirs_.clear();
+
+    items.push_back("[Online] Globy Music");
+    map.push_back(-4);
+
+    if (sd) {
+        auto dirs = sd->GetDirectories();
+        for (size_t i = 0; i < dirs.size(); ++i) {
+            if (dirs[i].empty() || dirs[i][0] == '.') {
+                continue;
+            }
+            int dir_idx = static_cast<int>(sd_picker_dirs_.size());
+            sd_picker_dirs_.push_back(dirs[i]);
+            items.push_back("[SD] " + dirs[i]);
+            map.push_back(dir_idx);
+        }
+        if (sd_picker_dirs_.empty()) {
+            items.push_back("[SD] No folders");
+            map.push_back(-5);
+        }
+    } else {
+        items.push_back("[SD] No SD card");
+        map.push_back(-5);
+    }
+    items.push_back("Back");
+    map.push_back(-2);
+    return OpenMenuPicker(MenuPickerContext::SdDirectory, "Music (Online / SD)", items, 0, map);
+}
+
+bool GlobyMenuController::OpenSdTrackPicker(const std::string& dir_name) {
+    auto* sd = GlobyBridge::GetInstance().GetSdMusic();
+    if (!sd) return false;
+    current_sd_dir_ = dir_name;
+    sd->SetDirectory(dir_name);
+    auto tracks = sd->GetPlaylist();
+    std::vector<std::string> items;
+    std::vector<int> map;
+    if (tracks.empty()) {
+        items.push_back("Empty folder");
+        map.push_back(-2);
+        items.push_back("Back");
+        map.push_back(-1);
+        return OpenMenuPicker(MenuPickerContext::SdTrack, dir_name, items, 1, map);
+    }
+    items.push_back("Back");
+    map.push_back(-1);
+    for (size_t i = 0; i < tracks.size(); ++i) {
+        items.push_back(tracks[i].name);
+        map.push_back(static_cast<int>(i));
+    }
+    return OpenMenuPicker(MenuPickerContext::SdTrack, dir_name, items, 1, map);
+}
+
+bool GlobyMenuController::OpenOnlinePlaylistPicker() {
+    auto* music = GlobyBridge::GetInstance().GetMusic();
+    if (!music) return false;
+    if (!online_playlists_.empty()) {
+        std::vector<std::string> items = {"Back"};
+        std::vector<int> map = {-1};
+        for (size_t i = 0; i < online_playlists_.size(); ++i) {
+            items.push_back("[Online] " + online_playlists_[i].name);
+            map.push_back(static_cast<int>(i));
+        }
+        return OpenMenuPicker(MenuPickerContext::OnlinePlaylist, "Online Music", items, 1, map);
+    }
+
+    // Open immediately with loading state and fetch playlists asynchronously
+    std::vector<std::string> loading_items = {"Back", "Loading playlists..."};
+    std::vector<int> loading_map = {-1, -2};
+    if (!OpenMenuPicker(MenuPickerContext::OnlinePlaylist, "Online Music", loading_items, 1, loading_map)) {
+        return false;
+    }
+
+    struct FetchCtx {
+        GlobyMenuController* ctrl;
+        Esp32Music* music;
+        IGlobyHost* host;
+    };
+    auto* ctx = new FetchCtx{this, music, host_};
+    if (xTaskCreate([](void* arg) {
+            auto* c = static_cast<FetchCtx*>(arg);
+            auto fetched = c->music ? c->music->FetchWebPlaylists() : decltype(c->music->FetchWebPlaylists()){};
+            if (c->host) {
+                c->host->Schedule([ctrl = c->ctrl, host = c->host, fetched = std::move(fetched)]() mutable {
+                    if (ctrl->picker_ctx_ != MenuPickerContext::OnlinePlaylist) {
+                        return;
+                    }
+                    ctrl->online_playlists_ = std::move(fetched);
+                    if (ctrl->online_playlists_.empty()) {
+                        ctrl->CloseMenuPicker();
+                        if (host) host->Alert("Globy Music", "Online music unavailable.", "sad");
+                        return;
+                    }
+                    std::vector<std::string> items = {"Back"};
+                    std::vector<int> map = {-1};
+                    for (size_t i = 0; i < ctrl->online_playlists_.size(); ++i) {
+                        items.push_back("[Online] " + ctrl->online_playlists_[i].name);
+                        map.push_back(static_cast<int>(i));
+                    }
+                    ctrl->OpenMenuPicker(MenuPickerContext::OnlinePlaylist, "Online Music", items, 1, map);
+                });
+            }
+            delete c;
+            vTaskDelete(nullptr);
+        }, "fetch_pl", 8192, ctx, 3, nullptr) != pdPASS) {
+        delete ctx;
+    }
+    return true;
+}
+
+bool GlobyMenuController::OpenRadioStationPicker() {
+    auto* radio = GlobyBridge::GetInstance().GetRadio();
+    if (!radio) return false;
+    auto stations = radio->GetStationList();
+    if (stations.empty()) return false;
+    std::vector<std::string> items;
+    std::vector<int> map;
+    for (size_t i = 0; i < stations.size(); ++i) {
+        items.push_back(stations[i]);
+        map.push_back(static_cast<int>(i));
+    }
+    items.push_back("Exit");
+    map.push_back(-1);
+    return OpenMenuPicker(MenuPickerContext::RadioStation, "Radio", items, 0, map);
+}
+
+bool GlobyMenuController::OpenLearnPlayPicker() {
+    std::vector<std::string> items = {
+        "[+] Fun Math",
+        "[?] Quiz Time",
+        "[A] Guess Word",
+        "[S] ABC Spelling",
+        "[W] Word Chain",
+        "[!] Simon Says",
+        "[B] Story Time",
+        "[T] True or False",
+        "[P] Roleplay Game",
+        "[<] Back",
+    };
+    return OpenMenuPicker(MenuPickerContext::LearnPlayAction, "Learn", items, 0);
+}
+
+bool GlobyMenuController::OpenAlarmListPicker() {
+    alarm_entries_.clear();
+    std::vector<std::string> items;
+    std::vector<int> map;
+    auto* timer = GlobyBridge::GetInstance().GetGeneralTimer();
+    if (timer) {
+        std::vector<alarm_snapshot_t> snapshots;
+        timer->ListUpcomingAlarms(snapshots, 64, false);
+        std::unordered_set<std::string> seen;
+        for (const auto& s : snapshots) {
+            struct tm tm_info{};
+            localtime_r(&s.trigger_time, &tm_info);
+            char buf[8] = {0};
+            strftime(buf, sizeof(buf), "%H:%M", &tm_info);
+            std::string msg = s.message.empty() ? "Alarm" : s.message;
+            std::string key = std::string(buf) + "|" + msg;
+            if (!seen.insert(key).second) continue;
+            AlarmMenuEntry e;
+            e.active = true;
+            e.timer_index = s.index;
+            e.repeat_seconds = s.repeat_seconds;
+            e.trigger_time = s.trigger_time;
+            e.message = msg;
+            map.push_back(static_cast<int>(alarm_entries_.size()));
+            alarm_entries_.push_back(e);
+            items.push_back(std::string(buf) + " " + msg);
+        }
+    }
+    if (items.empty()) {
+        items.push_back("No alarms");
+        map.push_back(-2);
+    }
+    items.push_back("Back");
+    map.push_back(-1);
+    return OpenMenuPicker(MenuPickerContext::AlarmList, "Alarms", items, 0, map);
+}
+
+bool GlobyMenuController::OpenAlarmDetailPicker(int entry_index) {
+    if (entry_index < 0 || entry_index >= static_cast<int>(alarm_entries_.size())) return false;
+    selected_alarm_idx_ = entry_index;
+    std::vector<std::string> items = {"Delete Alarm", "Back"};
+    std::vector<int> map = {1, -1};
+    return OpenMenuPicker(MenuPickerContext::AlarmAction, alarm_entries_[entry_index].message, items, 1, map);
+}
+
+bool GlobyMenuController::OpenSettingActionPicker() {
+    std::vector<std::string> items = {"AI Agent", "Wi-Fi", "Sound & Screen", "System", "Exit"};
+    return OpenMenuPicker(MenuPickerContext::SettingAction, "Settings", items, 0);
+}
+
+bool GlobyMenuController::OpenSoundScreenPicker() {
+    int vol = host_ ? host_->GetVolume() : 70;
+    int br = host_ ? host_->GetBrightness() : 80;
+    std::vector<std::string> items = {
+        "Volume: " + std::to_string(vol) + "%",
+        "Brightness: " + std::to_string(br) + "%",
+        "Theme",
+        "LCD Setting",
+        "Back",
+    };
+    return OpenMenuPicker(MenuPickerContext::SoundScreenAction, "Sound & Screen", items, 0);
+}
+
+namespace {
+
+std::string FormatPowerOffTimeoutLabel(int seconds) {
+    if (seconds < 3600) {
+        return std::to_string(seconds / 60) + "m";
+    }
+    int hours = seconds / 3600;
+    int minutes = (seconds % 3600) / 60;
+    if (minutes == 0) {
+        return std::to_string(hours) + "h";
+    }
+    return std::to_string(hours) + "h " + std::to_string(minutes) + "m";
+}
+
+std::vector<int> GetPowerTimeoutOptions() {
+    return {5 * 60, 15 * 60, 30 * 60, 45 * 60, 60 * 60, 90 * 60, 120 * 60, 180 * 60};
+}
+
+} // namespace
+
+bool GlobyMenuController::OpenSystemPicker() {
+    std::string sd_info = host_ ? host_->GetSdCardStorageString() : "No SDCard";
+    std::vector<std::string> items = {"Auto Update", "Power", "About speaker", sd_info, "Back"};
+    return OpenMenuPicker(MenuPickerContext::SystemAction, "System", items, 0);
+}
+
+bool GlobyMenuController::OpenVolumeAdjustPicker() {
+    int vol = host_ ? host_->GetVolume() : 70;
+    std::vector<std::string> items = {"Volume: " + std::to_string(vol) + "%", "Done"};
+    return OpenMenuPicker(MenuPickerContext::VolumeAdjust, "Volume (Vol+/Vol-)", items, 0);
+}
+
+bool GlobyMenuController::OpenBrightnessAdjustPicker() {
+    int br = host_ ? host_->GetBrightness() : 80;
+    std::vector<std::string> items = {"Brightness: " + std::to_string(br) + "%", "Done"};
+    return OpenMenuPicker(MenuPickerContext::BrightnessAdjust, "Brightness (Vol+/Vol-)", items, 0);
+}
+
+bool GlobyMenuController::OpenOtaSettingPicker() {
+    std::string url = host_ ? host_->GetSettingsString("wifi", "ota_url_custom", "http://ota.globy.tech/") : "";
+    bool is_yes = (url != "disabled");
+    std::vector<std::string> items = {
+        std::string(is_yes ? "* " : "  ") + "Yes",
+        std::string(!is_yes ? "* " : "  ") + "No",
+        "Back",
+    };
+    return OpenMenuPicker(MenuPickerContext::OtaSettingAction, "Auto Update", items, is_yes ? 0 : 1);
+}
+
+bool GlobyMenuController::OpenPowerPicker() {
+    bool save_en = host_ ? (host_->GetSettingsInt("power", "save_en",
+                               host_->GetSettingsInt("wifi", "sleep_mode", 1)) != 0)
+                         : true;
+    int off_sec = host_ ? host_->GetSettingsInt("power", "off_sec", 30 * 60) : (30 * 60);
+    if (off_sec < 60) off_sec = 30 * 60;
+
+    std::vector<std::string> items = {
+        "Restart",
+        "Shut Down",
+        std::string("Save Power: ") + (save_en ? "Yes" : "No"),
+        std::string("Power Off: ") + (save_en ? FormatPowerOffTimeoutLabel(off_sec) : "Off"),
+        "Back",
+    };
+    return OpenMenuPicker(MenuPickerContext::PowerAction, "Power", items, 0);
+}
+
+bool GlobyMenuController::OpenPowerTimeoutPicker() {
+    int cur_sec = host_ ? host_->GetSettingsInt("power", "off_sec", 30 * 60) : (30 * 60);
+    if (cur_sec < 60) cur_sec = 30 * 60;
+    auto options = GetPowerTimeoutOptions();
+    std::vector<std::string> items;
+    int initial_index = 0;
+    for (size_t i = 0; i < options.size(); ++i) {
+        bool selected = (options[i] == cur_sec);
+        if (selected) initial_index = static_cast<int>(i);
+        items.push_back((selected ? "* " : "  ") + FormatPowerOffTimeoutLabel(options[i]));
+    }
+    items.push_back("Back");
+    return OpenMenuPicker(MenuPickerContext::PowerTimeoutAction, "Power Timer", items, initial_index);
+}
+
+bool GlobyMenuController::OpenRestartConfirmPicker() {
+    std::vector<std::string> items = {"Yes", "No"};
+    return OpenMenuPicker(MenuPickerContext::RestartConfirm, "Restart?", items, 1);
+}
+
+bool GlobyMenuController::OpenShutdownConfirmPicker() {
+    std::vector<std::string> items = {"Yes", "No"};
+    return OpenMenuPicker(MenuPickerContext::ShutdownConfirm, "Shut Down?", items, 1);
+}
+
+bool GlobyMenuController::OpenDeviceInfoPicker() {
+    std::string mac = host_ ? host_->GetDeviceMac() : "";
+    std::string fw = host_ ? host_->GetFirmwareVersion() : "2.6.0";
+    std::string model = host_ ? host_->GetBoardModelName() : "Globy Pro";
+    std::vector<std::string> items = {
+        "Mac: " + mac,
+        "Firmware: " + fw,
+        "Model: " + model,
+        "Back",
+    };
+    std::vector<int> map = {0, 1, 2, -1};
+    return OpenMenuPicker(MenuPickerContext::DeviceInfo, "About speaker", items, 3, map);
+}
+
+bool GlobyMenuController::OpenLcdSettingPicker() {
+    std::vector<std::string> items = {"Back", "GC9301/GC9309NA", "JD9853"};
+    std::vector<int> map = {-1, 1, 2};
+    return OpenMenuPicker(MenuPickerContext::LcdSettingAction, "LCD Setting", items, 0, map);
+}
+
+bool GlobyMenuController::OpenThemeSettingPicker() {
+    if (idle_screen_) {
+        original_theme_ = static_cast<int>(idle_screen_->GetTheme());
+    }
+    std::vector<std::string> items = {"Back", "Pink", "Orange", "Blue Pastel", "Yellow"};
+    std::vector<int> map = {-1, 0, 1, 2, 3};
+    return OpenMenuPicker(MenuPickerContext::ThemeSettingAction, "Theme", items, 0, map);
+}
+
+bool GlobyMenuController::OpenWifiPicker() {
+    std::vector<std::string> items;
+    std::vector<int> map;
+    int initial_index = 0;
+
+    if (host_) {
+        auto saved = host_->GetSavedWifiList();
+        for (size_t i = 0; i < saved.size(); ++i) {
+            std::string row = saved[i].is_current ? "*" : " ";
+            row += saved[i].ssid;
+            if (saved[i].rssi > -120) {
+                row += " (" + std::to_string(saved[i].rssi) + "dBm)";
+            }
+            if (saved[i].is_current) {
+                initial_index = static_cast<int>(items.size());
+            }
+            items.push_back(std::move(row));
+            map.push_back(saved[i].index);
+        }
+    }
+
+    items.push_back("+ Add New WiFi");
+    map.push_back(-1);
+    items.push_back("Reset Wi-Fi");
+    map.push_back(-2);
+    items.push_back("Back");
+    map.push_back(-3);
+    return OpenMenuPicker(MenuPickerContext::WifiAction, "Wi-Fi", items, initial_index, map);
+}
+
+bool GlobyMenuController::OpenWifiAddConfirmPicker() {
+    std::vector<std::string> items = {"Yes", "No"};
+    return OpenMenuPicker(MenuPickerContext::WifiAddConfirm, "Add New WiFi?", items, 0);
+}
+
+bool GlobyMenuController::OpenWifiResetConfirmPicker() {
+    std::vector<std::string> items = {"Yes", "No"};
+    return OpenMenuPicker(MenuPickerContext::WifiResetConfirm, "Clear Saved WiFi?", items, 1);
+}
+
+bool GlobyMenuController::StartAiTalkFromMenu() {
+    GlobyBridge::GetInstance().StopAllMedia();
+    if (host_) {
+        host_->EnsureIdleForMedia();
+        std::string child_name = host_->GetSettingsString("wifi", "child_name", "Buddy");
+        if (child_name.empty()) child_name = "Buddy";
+        if (child_name.size() > 20) child_name = child_name.substr(0, 20);
+        std::string prompt = "Kids companion roleplay. Greet the child exactly like this: Welcome back " +
+                             child_name + ", what would you like to talk today?";
+        host_->SendPromptToAi(prompt);
+    }
+    return true;
+}
+
+bool GlobyMenuController::StartLearnPlayPrompt(const char* prompt, const char* alert_title) {
+    GlobyBridge::GetInstance().StopAllMedia();
+    if (host_) {
+        host_->EnsureIdleForMedia();
+        host_->SendPromptToAi(prompt);
+        host_->Alert("Learn", alert_title, "quiz");
+    }
+    return true;
+}
+
+bool GlobyMenuController::ConfirmMenuPickerSelection() {
+    if (picker_ctx_ == MenuPickerContext::None) return false;
+    const int item = (picker_index_ >= 0 && picker_index_ < static_cast<int>(picker_map_.size()))
+                         ? picker_map_[picker_index_] : picker_index_;
+    bool ok = false;
+    bool keep_open = false;
+
+    switch (picker_ctx_) {
+        case MenuPickerContext::SdDirectory:
+            if (item == -2) {
+                keep_main_menu_open_ = true;
+                ok = true;
+            } else if (item == -4) {
+                ok = OpenOnlinePlaylistPicker();
+                keep_open = ok;
+            } else if (item >= 0 && item < static_cast<int>(sd_picker_dirs_.size())) {
+                ok = OpenSdTrackPicker(sd_picker_dirs_[item]);
+                keep_open = ok;
+            }
+            break;
+
+        case MenuPickerContext::SdTrack:
+            if (item == -1) {
+                ok = OpenSdDirectoryPicker();
+                keep_open = ok;
+            } else if (item == -2) {
+                ok = true;
+                keep_open = true;
+            } else if (auto* sd = GlobyBridge::GetInstance().GetSdMusic()) {
+                std::string track_name = (picker_index_ >= 0 && picker_index_ < static_cast<int>(picker_items_.size()))
+                                             ? picker_items_[picker_index_] : current_sd_dir_;
+                GlobyBridge::GetInstance().StopOtherMedia(GlobyBridge::MediaType::SdMusic);
+                if (host_) host_->EnsureIdleForMedia();
+                CloseMenuPicker();
+                if (idle_screen_) {
+                    idle_screen_->SelectMainMenuItem();
+                    idle_screen_->HideIdleScreen();
+                }
+                GlobyBridge::GetInstance().StartMediaLoadingVisualizer(
+                    GlobyBridge::MediaType::SdMusic, track_name);
+                if (host_) {
+                    host_->ShowNotification("Loading...");
+                    host_->Schedule([sd, item]() {
+                        sd->SetShuffleMode(false);
+                        sd->SetRepeatMode(Esp32SdMusic::RepeatMode::RepeatAll);
+                        if (!sd->SetTrack(item)) {
+                            GlobyBridge::GetInstance().EndMediaLoading(true);
+                        }
+                    });
+                }
+                keep_open = true;
+                ok = true;
+            }
+            break;
+
+        case MenuPickerContext::OnlinePlaylist:
+            if (item == -1) {
+                ok = OpenSdDirectoryPicker();
+                keep_open = ok;
+            } else if (auto* music = GlobyBridge::GetInstance().GetMusic();
+                       music && item >= 0 && item < static_cast<int>(online_playlists_.size())) {
+                std::string cat_id = online_playlists_[item].id;
+                std::string cat_name = online_playlists_[item].name;
+                GlobyBridge::GetInstance().StopOtherMedia(GlobyBridge::MediaType::OnlineMusic);
+                if (host_) host_->EnsureIdleForMedia();
+                CloseMenuPicker();
+                if (idle_screen_) {
+                    idle_screen_->SelectMainMenuItem();
+                    idle_screen_->HideIdleScreen();
+                }
+                if (host_) {
+                    GlobyBridge::GetInstance().StartMediaLoadingVisualizer(
+                        GlobyBridge::MediaType::OnlineMusic, cat_name);
+                    host_->ShowNotification("Loading...");
+                    host_->Schedule([music, cat_id, this]() {
+                        if (!music->PlayWebCategory(cat_id) && host_) {
+                            GlobyBridge::GetInstance().EndMediaLoading(true);
+                            host_->Alert("Globy Music", "Failed to load playlist.", "sad");
+                        }
+                    });
+                }
+                keep_open = true;
+                ok = true;
+            }
+            break;
+
+        case MenuPickerContext::RadioStation:
+            if (item < 0) {
+                keep_main_menu_open_ = true;
+                ok = true;
+            } else if (auto* radio = GlobyBridge::GetInstance().GetRadio()) {
+                auto stations = radio->GetStationList();
+                if (item >= 0 && item < static_cast<int>(stations.size())) {
+                    std::string station = stations[item];
+                    GlobyBridge::GetInstance().StopOtherMedia(GlobyBridge::MediaType::Radio);
+                    if (host_) host_->EnsureIdleForMedia();
+                    CloseMenuPicker();
+                    if (idle_screen_) {
+                        idle_screen_->SelectMainMenuItem();
+                        idle_screen_->HideIdleScreen();
+                    }
+                    if (host_) {
+                        GlobyBridge::GetInstance().StartMediaLoadingVisualizer(
+                            GlobyBridge::MediaType::Radio, station);
+                        host_->ShowNotification("Loading...");
+                        struct RadioTaskCtx {
+                            Esp32Radio* radio;
+                            IGlobyHost* host;
+                            std::string station;
+                        };
+                        auto* ctx = new RadioTaskCtx{radio, host_, station};
+                        if (xTaskCreate([](void* arg) {
+                                auto* c = static_cast<RadioTaskCtx*>(arg);
+                                bool play_ok = c->radio && c->radio->PlayStation(c->station);
+                                if (!play_ok && c->host) {
+                                    c->host->Schedule([h = c->host]() {
+                                        GlobyBridge::GetInstance().EndMediaLoading(true);
+                                        h->Alert("Radio", "Failed to play station.", "sad");
+                                    });
+                                }
+                                delete c;
+                                vTaskDelete(nullptr);
+                            }, "radio_tune", 10240, ctx, 4, nullptr) != pdPASS) {
+                            delete ctx;
+                        }
+                    }
+                    keep_open = true;
+                    ok = true;
+                }
+            }
+            break;
+
+        case MenuPickerContext::AlarmList:
+            if (item == -1) {
+                keep_main_menu_open_ = true;
+                ok = true;
+            } else if (item >= 0) {
+                ok = OpenAlarmDetailPicker(item);
+                keep_open = ok;
+            }
+            break;
+
+        case MenuPickerContext::AlarmAction:
+            if (item == 1 && selected_alarm_idx_ >= 0 &&
+                selected_alarm_idx_ < static_cast<int>(alarm_entries_.size())) {
+                if (auto* timer = GlobyBridge::GetInstance().GetGeneralTimer()) {
+                    timer->DeleteAlarmByIndex(alarm_entries_[selected_alarm_idx_].timer_index);
+                }
+            }
+            ok = OpenAlarmListPicker();
+            keep_open = ok;
+            break;
+
+        case MenuPickerContext::LearnPlayAction:
+            switch (picker_index_) {
+                case 0: ok = StartLearnPlayPrompt("Kids math teacher roleplay. Greet briefly and immediately ask a simple math question.", "Fun Math!"); break;
+                case 1: ok = StartLearnPlayPrompt("Kids trivia host roleplay. Greet briefly and ask a simple trivia question.", "Quiz Time!"); break;
+                case 2: ok = StartLearnPlayPrompt("English word guess game. Greet briefly and describe a simple English word.", "Guess Word!"); break;
+                case 3: ok = StartLearnPlayPrompt("Kids English spelling teacher. Ask the child to spell a simple word.", "ABC Spelling!"); break;
+                case 4: ok = StartLearnPlayPrompt("2-player English Word Chain game (AI and Kid). AI starts with a word!", "Word Chain!"); break;
+                case 5: ok = StartLearnPlayPrompt("Simon Says game for kids. Give a 'Simon says...' command!", "Simon Says!"); break;
+                case 6: ok = StartLearnPlayPrompt("Interactive storytelling with kids in simple English. Start a mini-story!", "Story Time!"); break;
+                case 7: ok = StartLearnPlayPrompt("English True or False game for kids. State a fun statement!", "True or False!"); break;
+                case 8: ok = StartLearnPlayPrompt("Kids English roleplay game! Suggest 3 fun scenarios to pick!", "Roleplay Game!"); break;
+                case 9:
+                    keep_main_menu_open_ = true;
+                    ok = true;
+                    break;
+                default: break;
+            }
+            break;
+
+        case MenuPickerContext::SettingAction: {
+            if (picker_index_ < 0 || picker_index_ >= static_cast<int>(picker_items_.size())) break;
+            const std::string sel = picker_items_[picker_index_];
+            if (sel == "AI Agent") {
+                auto& qr = qrcode::QRCodeDisplay::GetInstance();
+                if (qr.IsDisplayed()) {
+                    qr.Clear();
+                    ok = true;
+                } else if (host_) {
+                    std::string mac = host_->GetDeviceMac();
+                    std::string mac_compact;
+                    for (unsigned char ch : mac) {
+                        if (std::isalnum(ch)) mac_compact.push_back(static_cast<char>(std::tolower(ch)));
+                    }
+                    std::string url = "https://app.globy.tech/role?mac=" + mac_compact;
+                    ok = qr.Show(url, "AI Agent Setup\nReboot speaker to apply.");
+                }
+            } else if (sel == "Wi-Fi") {
+                ok = OpenWifiPicker();
+                keep_open = ok;
+            } else if (sel == "Sound & Screen") {
+                ok = OpenSoundScreenPicker();
+                keep_open = ok;
+            } else if (sel == "System") {
+                ok = OpenSystemPicker();
+                keep_open = ok;
+            } else {
+                keep_main_menu_open_ = true;
+                ok = true;
+            }
+            break;
+        }
+
+        case MenuPickerContext::SoundScreenAction: {
+            const std::string sel = picker_items_[picker_index_];
+            if (sel.rfind("Volume", 0) == 0) { ok = OpenVolumeAdjustPicker(); keep_open = ok; }
+            else if (sel.rfind("Brightness", 0) == 0) { ok = OpenBrightnessAdjustPicker(); keep_open = ok; }
+            else if (sel == "Theme") { ok = OpenThemeSettingPicker(); keep_open = ok; }
+            else if (sel == "LCD Setting") { ok = OpenLcdSettingPicker(); keep_open = ok; }
+            else { ok = OpenSettingActionPicker(); keep_open = ok; }
+            break;
+        }
+
+        case MenuPickerContext::SystemAction: {
+            const std::string sel = picker_items_[picker_index_];
+            if (sel == "Auto Update") { ok = OpenOtaSettingPicker(); keep_open = ok; }
+            else if (sel == "Power") { ok = OpenPowerPicker(); keep_open = ok; }
+            else if (sel == "About speaker") { ok = OpenDeviceInfoPicker(); keep_open = ok; }
+            else if (sel.rfind("SD:", 0) == 0 || sel == "No SDCard") { ok = true; keep_open = true; }
+            else { ok = OpenSettingActionPicker(); keep_open = ok; }
+            break;
+        }
+
+        case MenuPickerContext::VolumeAdjust:
+        case MenuPickerContext::BrightnessAdjust:
+            ok = OpenSoundScreenPicker();
+            keep_open = ok;
+            break;
+
+        case MenuPickerContext::OtaSettingAction:
+            if (picker_index_ == 0 && host_) {
+                host_->SetSettingsString("wifi", "ota_url_custom", "http://ota.globy.tech/");
+            } else if (picker_index_ == 1 && host_) {
+                host_->SetSettingsString("wifi", "ota_url_custom", "disabled");
+            }
+            ok = OpenSystemPicker();
+            keep_open = ok;
+            break;
+
+        case MenuPickerContext::PowerAction:
+            if (picker_index_ == 0) {
+                ok = OpenRestartConfirmPicker();
+                keep_open = ok;
+            } else if (picker_index_ == 1) {
+                ok = OpenShutdownConfirmPicker();
+                keep_open = ok;
+            } else if (picker_index_ == 2 && host_) {
+                bool cur = (host_->GetSettingsInt("power", "save_en",
+                                host_->GetSettingsInt("wifi", "sleep_mode", 1)) != 0);
+                bool next = !cur;
+                host_->SetSettingsInt("power", "save_en", next ? 1 : 0);
+                host_->SetSettingsInt("wifi", "sleep_mode", next ? 1 : 0);
+                host_->ApplyPowerSaveSettings();
+                host_->ShowNotification(next ? "Save Power: Yes" : "Save Power: No");
+                ok = OpenPowerPicker();
+                keep_open = ok;
+            } else if (picker_index_ == 3 && host_) {
+                bool save_en = (host_->GetSettingsInt("power", "save_en",
+                                    host_->GetSettingsInt("wifi", "sleep_mode", 1)) != 0);
+                if (!save_en) {
+                    host_->ShowNotification("Save Power is OFF");
+                    ok = OpenPowerPicker();
+                } else {
+                    ok = OpenPowerTimeoutPicker();
+                }
+                keep_open = ok;
+            } else {
+                ok = OpenSystemPicker();
+                keep_open = ok;
+            }
+            break;
+
+        case MenuPickerContext::PowerTimeoutAction: {
+            auto options = GetPowerTimeoutOptions();
+            if (host_ && picker_index_ >= 0 && picker_index_ < static_cast<int>(options.size())) {
+                int sec = options[picker_index_];
+                host_->SetSettingsInt("power", "off_sec", sec);
+                host_->ApplyPowerSaveSettings();
+                host_->ShowNotification("Power Off: " + FormatPowerOffTimeoutLabel(sec));
+            }
+            ok = OpenPowerPicker();
+            keep_open = ok;
+            break;
+        }
+
+        case MenuPickerContext::RestartConfirm:
+            if (picker_index_ == 0 && host_) {
+                host_->ShowNotification("Restarting...");
+                host_->Reboot();
+                ok = true;
+            } else {
+                ok = OpenPowerPicker();
+                keep_open = ok;
+            }
+            break;
+
+        case MenuPickerContext::ShutdownConfirm:
+            if (picker_index_ == 0 && host_) {
+                host_->ShowNotification("Shutting down...");
+                ok = host_->RequestShutdown();
+                if (!ok) {
+                    host_->ShowNotification("Shutdown N/A");
+                    ok = OpenPowerPicker();
+                    keep_open = ok;
+                }
+            } else {
+                ok = OpenPowerPicker();
+                keep_open = ok;
+            }
+            break;
+
+        case MenuPickerContext::DeviceInfo:
+            if (item == -1) {
+                ok = OpenSystemPicker();
+                keep_open = ok;
+            } else {
+                ok = true;
+                keep_open = true;
+            }
+            break;
+
+        case MenuPickerContext::LcdSettingAction:
+            if (item == -1) {
+                ok = OpenSoundScreenPicker();
+                keep_open = ok;
+            } else if (host_) {
+                host_->SetLcdDriverType(item);
+                ok = true;
+            }
+            break;
+
+        case MenuPickerContext::ThemeSettingAction:
+            if (item == -1) {
+                if (idle_screen_) idle_screen_->RestoreSavedTheme();
+            } else if (idle_screen_) {
+                idle_screen_->SetTheme(static_cast<IdleScreen::Theme>(item));
+            }
+            ok = OpenSoundScreenPicker();
+            keep_open = ok;
+            break;
+
+        case MenuPickerContext::WifiAction:
+            if (item == -1) {
+                ok = OpenWifiAddConfirmPicker();
+                keep_open = ok;
+            } else if (item == -2) {
+                ok = OpenWifiResetConfirmPicker();
+                keep_open = ok;
+            } else if (item == -3) {
+                ok = OpenSettingActionPicker();
+                keep_open = ok;
+            } else if (item >= 0 && host_) {
+                host_->ShowNotification("Switching Wi-Fi...");
+                host_->SelectSavedWifi(item);
+                ok = true;
+            } else {
+                ok = OpenSettingActionPicker();
+                keep_open = ok;
+            }
+            break;
+
+        case MenuPickerContext::WifiAddConfirm:
+            if (picker_index_ == 0 && host_) {
+                host_->ShowNotification("Wi-Fi Setup...");
+                host_->ResetWifiConfiguration();
+                ok = true;
+            } else {
+                ok = OpenWifiPicker();
+                keep_open = ok;
+            }
+            break;
+
+        case MenuPickerContext::WifiResetConfirm:
+            if (picker_index_ == 0 && host_) {
+                host_->ClearSavedWifi();
+                host_->ShowNotification("Wi-Fi Cleared");
+            }
+            ok = OpenWifiPicker();
+            keep_open = ok;
+            break;
+
+        default:
+            break;
+    }
+
+    if (!keep_open) {
+        CloseMenuPicker();
+    }
+    return ok;
+}
+
+bool GlobyMenuController::ActivateMainMenuSelection() {
+    if (!idle_screen_ || !idle_screen_->IsMainMenuVisible()) return false;
+
+    if (picker_ctx_ != MenuPickerContext::None) {
+        bool picker_ok = ConfirmMenuPickerSelection();
+        if (picker_ctx_ == MenuPickerContext::None) {
+            if (keep_main_menu_open_) {
+                keep_main_menu_open_ = false;
+            } else {
+                idle_screen_->SelectMainMenuItem();
+            }
+        }
+        return picker_ok;
+    }
+
+    auto item = idle_screen_->GetMainMenuItem();
+    switch (item) {
+        case IdleScreen::MainMenuItem::AiTalk:
+            idle_screen_->SelectMainMenuItem();
+            idle_screen_->HideIdleScreen();
+            return StartAiTalkFromMenu();
+        case IdleScreen::MainMenuItem::SdMusic:
+            return OpenSdDirectoryPicker();
+        case IdleScreen::MainMenuItem::LearnPlay:
+            return OpenLearnPlayPicker();
+        case IdleScreen::MainMenuItem::Radio:
+            return OpenRadioStationPicker();
+        case IdleScreen::MainMenuItem::AlarmClock:
+            return OpenAlarmListPicker();
+        case IdleScreen::MainMenuItem::Setting:
+            return OpenSettingActionPicker();
+        default:
+            idle_screen_->SelectMainMenuItem();
+            return true;
+    }
+}
+
+} // namespace globy

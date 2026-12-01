@@ -1,0 +1,7 @@
+menu "GLOBY Alarm Configuration"
+    config USE_ALARM
+        bool "Enable GLOBY Alarm Clock"
+        default y
+        help
+            Enable alarm clock scheduling and ringtone support.
+endmenu

@@ -1,0 +1,379 @@
+#include "globy_bridge.h"
+#include "globy_menu_controller.h"
+#include "globy_mcp_tools.h"
+#include "general_timer.h"
+#include "esp32_music.h"
+#include "esp32_radio.h"
+#include "esp32_sd_music.h"
+#include "music_visualizer.h"
+#include "qrcode_display.h"
+
+#include <algorithm>
+#include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+
+static const char* TAG = "GlobyBridge";
+
+namespace globy {
+
+GlobyBridge& GlobyBridge::GetInstance() {
+    static GlobyBridge instance;
+    return instance;
+}
+
+void GlobyBridge::Initialize(IGlobyHost* host) {
+    host_ = host;
+    if (!host_) return;
+
+    // 1. Alarm clock
+#if CONFIG_USE_ALARM
+    general_timer_ = std::make_unique<GeneralTimer>();
+    general_timer_->SetHost(host_);
+#endif
+
+    // 2. MusicVisualizer
+    music_visualizer_ = std::make_unique<music::MusicVisualizer>();
+    music_visualizer_->SetFontProvider([this](const lv_font_t** text_font, const lv_font_t** icon_font) {
+        const void* tf = nullptr;
+        const void* inf = nullptr;
+        const void* linf = nullptr;
+        if (host_) host_->GetFonts(&tf, &inf, &linf);
+        if (tf && text_font) *text_font = static_cast<const lv_font_t*>(tf);
+        if (inf && icon_font) *icon_font = static_cast<const lv_font_t*>(inf);
+    });
+    music_visualizer_->SetOverlayCallback([this](bool active) {
+        if (host_) host_->SetMediaOverlayActive(active);
+    });
+    music_visualizer_->SetInfoProvider([this]() -> music::MusicInfo {
+        music::MusicInfo info;
+        if (music_ && (music_->IsPlaying() || music_->IsDownloading() ||
+                       (switching_media_.load() && pending_media_type_ == MediaType::OnlineMusic))) {
+            info.source = music::SourceType::ONLINE;
+            info.is_playing = true;
+            info.is_paused = music_->IsPaused();
+            info.is_buffering = switching_media_.load() ||
+                                music_->GetPlayerState() == AudioPlayerState::Loading ||
+                                (music_->IsDownloading() && music_->GetPositionMs() == 0);
+            info.title = music_->GetTitle();
+            if (info.title.empty()) info.title = pending_media_title_;
+            info.sub_info = info.is_buffering ? "Loading..." : music_->GetArtist();
+            info.thumbnail_url = music_->GetThumbnailUrl();
+            info.duration_ms = music_->GetDurationMs();
+            info.position_ms = music_->GetPositionMs();
+        } else if (radio_ && (radio_->IsPlaying() || radio_->IsDownloading() ||
+                              (switching_media_.load() && pending_media_type_ == MediaType::Radio))) {
+            info.source = music::SourceType::RADIO;
+            info.is_playing = true;
+            info.is_buffering = switching_media_.load() ||
+                                radio_->GetPlayerState() == AudioPlayerState::Loading ||
+                                radio_->GetPlayerState() == AudioPlayerState::Stopping ||
+                                !radio_->IsPlaying();
+            info.title = radio_->GetCurrentStation();
+            if (info.title.empty()) info.title = pending_media_title_;
+            info.sub_info = info.is_buffering ? "Loading..." : "LIVE";
+        } else if (sd_music_ && (sd_music_->IsPlaying() ||
+                   sd_music_->GetState() == Esp32SdMusic::PlayerState::Paused ||
+                   sd_music_->GetState() == Esp32SdMusic::PlayerState::Preparing ||
+                   (switching_media_.load() && pending_media_type_ == MediaType::SdMusic))) {
+            info.source = music::SourceType::SD_CARD;
+            info.is_playing = true;
+            info.is_paused = (sd_music_->GetState() == Esp32SdMusic::PlayerState::Paused);
+            info.is_buffering = switching_media_.load() ||
+                                (sd_music_->GetState() == Esp32SdMusic::PlayerState::Preparing);
+            int idx = sd_music_->GetCurrentIndex();
+            auto track = idx >= 0 ? sd_music_->GetTrackInfo(idx) : Esp32SdMusic::TrackInfo{};
+            info.title = track.title.empty() ? track.name : track.title;
+            if (info.title.empty()) info.title = pending_media_title_;
+            info.sub_info = info.is_buffering ? "Loading..." : track.artist;
+            auto prog = sd_music_->GetProgress();
+            info.position_ms = prog.position_ms;
+            info.duration_ms = prog.duration_ms;
+        }
+        return info;
+    });
+
+    auto start_viz = [this]() {
+        if (!music_visualizer_ || music_visualizer_->IsRunning() || !host_) return;
+        music::VisualizerConfig cfg;
+        cfg.lcd_width = host_->GetDisplayWidth();
+        cfg.lcd_height = host_->GetDisplayHeight();
+        cfg.canvas_width = cfg.lcd_width;
+        cfg.canvas_height = cfg.lcd_height;
+        music_visualizer_->Start(cfg);
+    };
+    auto stop_viz_if_idle = [this]() {
+        if (switching_media_.load()) return;
+        bool player_busy = (music_ && (music_->IsPlaying() || music_->IsDownloading())) ||
+                           (radio_ && (radio_->IsPlaying() || radio_->IsDownloading())) ||
+                           (sd_music_ && (sd_music_->IsPlaying() ||
+                                          sd_music_->GetState() == Esp32SdMusic::PlayerState::Paused ||
+                                          sd_music_->GetState() == Esp32SdMusic::PlayerState::Preparing));
+        if (!player_busy && music_visualizer_ && music_visualizer_->IsRunning()) {
+            music_visualizer_->Stop();
+        }
+    };
+    auto pcm_cb = [this](int16_t* pcm, int samples, int /*ch*/, int /*sr*/) {
+        if (music_visualizer_ && music_visualizer_->IsRunning() && pcm && samples > 0) {
+            music_visualizer_->FeedAudioData(pcm, static_cast<size_t>(samples) * sizeof(int16_t));
+        }
+    };
+    auto state_cb = [this, start_viz, stop_viz_if_idle](AudioPlayerState /*old_st*/, AudioPlayerState new_st) {
+        if (host_) {
+            host_->Schedule([this, new_st, start_viz, stop_viz_if_idle]() {
+                if (new_st == AudioPlayerState::Playing) {
+                    switching_media_ = false;
+                    start_viz();
+                } else if (new_st == AudioPlayerState::Loading) {
+                    start_viz();
+                } else if (new_st == AudioPlayerState::Idle || new_st == AudioPlayerState::Error) {
+                    stop_viz_if_idle();
+                }
+            });
+        }
+    };
+
+    // 3. Media Players (Online Music, Radio, SD Music)
+    music_ = std::make_unique<Esp32Music>();
+    music_->SetHost(host_);
+    music_->Initialize(nullptr);
+    music_->SetPcmCallback(pcm_cb);
+    music_->SetStateCallback(state_cb);
+    music_->StartCastPoller();
+
+    radio_ = std::make_unique<Esp32Radio>();
+    radio_->SetHost(host_);
+    radio_->Initialize(nullptr);
+    radio_->SetPcmCallback(pcm_cb);
+    radio_->SetStateCallback(state_cb);
+
+#ifdef CONFIG_SD_CARD_ENABLE
+    sd_music_ = std::make_unique<Esp32SdMusic>();
+    sd_music_->SetHost(host_);
+    sd_music_->Initialize(sdcard_, nullptr);
+    sd_music_->SetPcmCallback(pcm_cb);
+    sd_music_->SetStateCallback(state_cb);
+#endif
+
+    // 4. Idle Screen & Main Menu Controller
+    menu_controller_ = std::make_unique<GlobyMenuController>(host_);
+    menu_controller_->Initialize();
+
+    ESP_LOGI(TAG, "GlobyBridge initialized (host=%p, sdcard=%p)", host_, sdcard_);
+}
+
+void GlobyBridge::OnDeviceStateChanged(int old_state, int new_state) {
+    if (menu_controller_) {
+        menu_controller_->OnDeviceStateChanged(old_state, new_state);
+    }
+}
+
+void GlobyBridge::OnRegisterMcpTools() {
+    GlobyMcpTools::RegisterAll(host_);
+}
+
+void GlobyBridge::StartMediaLoadingVisualizer(MediaType type, const std::string& title) {
+    switching_media_ = true;
+    pending_media_type_ = type;
+    pending_media_title_ = title;
+    if (!music_visualizer_ || !host_) return;
+    if (music_visualizer_->IsRunning()) return;
+
+    music::VisualizerConfig cfg;
+    cfg.lcd_width = host_->GetDisplayWidth();
+    cfg.lcd_height = host_->GetDisplayHeight();
+    cfg.canvas_width = cfg.lcd_width;
+    cfg.canvas_height = cfg.lcd_height;
+
+    music::MusicInfo init_info;
+    init_info.is_playing = true;
+    init_info.is_buffering = true;
+    init_info.title = title;
+    init_info.sub_info = "Loading...";
+    switch (type) {
+        case MediaType::Radio:
+            init_info.source = music::SourceType::RADIO;
+            break;
+        case MediaType::SdMusic:
+            init_info.source = music::SourceType::SD_CARD;
+            break;
+        case MediaType::OnlineMusic:
+        default:
+            init_info.source = music::SourceType::ONLINE;
+            break;
+    }
+    music_visualizer_->Start(cfg, init_info);
+}
+
+void GlobyBridge::EndMediaLoading(bool stop_if_idle) {
+    switching_media_ = false;
+    pending_media_title_.clear();
+    if (!stop_if_idle) return;
+    bool player_busy = (music_ && (music_->IsPlaying() || music_->IsDownloading())) ||
+                       (radio_ && (radio_->IsPlaying() || radio_->IsDownloading())) ||
+                       (sd_music_ && (sd_music_->IsPlaying() ||
+                                      sd_music_->GetState() == Esp32SdMusic::PlayerState::Paused ||
+                                      sd_music_->GetState() == Esp32SdMusic::PlayerState::Preparing));
+    if (!player_busy && music_visualizer_ && music_visualizer_->IsRunning()) {
+        music_visualizer_->Stop();
+    }
+}
+
+void GlobyBridge::StopAllMedia() {
+    switching_media_ = false;
+    pending_media_type_ = MediaType::None;
+    pending_media_title_.clear();
+    if (music_ && (music_->IsPlaying() || music_->IsDownloading())) {
+        music_->StopStreaming();
+    }
+    if (radio_ && (radio_->IsPlaying() || radio_->IsDownloading())) {
+        radio_->Stop();
+    }
+    if (sd_music_ && (sd_music_->IsPlaying() ||
+        sd_music_->GetState() == Esp32SdMusic::PlayerState::Paused)) {
+        sd_music_->Stop();
+    }
+    if (music_visualizer_) {
+        music_visualizer_->Stop();
+    }
+}
+
+void GlobyBridge::StopOtherMedia(MediaType keep) {
+    if (keep != MediaType::OnlineMusic && music_ && (music_->IsPlaying() || music_->IsDownloading())) {
+        music_->StopStreaming();
+    }
+    if (keep != MediaType::Radio && radio_ && (radio_->IsPlaying() || radio_->IsDownloading())) {
+        radio_->Stop();
+    }
+    if (keep != MediaType::SdMusic && sd_music_ && (sd_music_->IsPlaying() ||
+        sd_music_->GetState() == Esp32SdMusic::PlayerState::Paused)) {
+        sd_music_->Stop();
+    }
+}
+
+bool GlobyBridge::IsMediaActive() const {
+    if (switching_media_.load()) return true;
+    if (music_visualizer_ && music_visualizer_->IsRunning()) return true;
+    if (music_ && (music_->IsPlaying() || music_->IsDownloading())) return true;
+    if (radio_ && (radio_->IsPlaying() || radio_->IsDownloading())) return true;
+    if (sd_music_ && (sd_music_->IsPlaying() ||
+        sd_music_->GetState() == Esp32SdMusic::PlayerState::Paused)) return true;
+    return false;
+}
+
+bool GlobyBridge::OnPowerClick() {
+    auto& qr = qrcode::QRCodeDisplay::GetInstance();
+    if (qr.IsDisplayed()) {
+        qr.Clear();
+        if (menu_controller_ && !menu_controller_->IsMainMenuVisible()) {
+            menu_controller_->ToggleMainMenu();
+        }
+        return true;
+    }
+    if (general_timer_ && general_timer_->isRinging()) {
+        general_timer_->ClearRinging();
+        return true;
+    }
+    if (menu_controller_ && menu_controller_->IsMainMenuVisible()) {
+        return menu_controller_->ActivateMainMenuSelection();
+    }
+    if (IsMediaActive()) {
+        StopAllMedia();
+        if (menu_controller_ && !menu_controller_->IsMainMenuVisible()) {
+            menu_controller_->ToggleMainMenu();
+        }
+        if (host_) host_->ShowNotification("Menu");
+        return true;
+    }
+    if (host_ && host_->IsDeviceIdle() && menu_controller_) {
+        bool opened = menu_controller_->ToggleMainMenu();
+        host_->ShowNotification("Menu");
+        return opened || true;
+    }
+    if (menu_controller_) {
+        menu_controller_->ResetIdleTimer();
+    }
+    return false;
+}
+
+bool GlobyBridge::OnPowerDoubleClick() {
+    if (menu_controller_) {
+        return menu_controller_->ToggleMainMenu();
+    }
+    return false;
+}
+
+bool GlobyBridge::OnVolumeClick(int direction) {
+    if (menu_controller_ && menu_controller_->IsMainMenuVisible()) {
+        return menu_controller_->MoveMainMenu(direction > 0 ? -1 : 1);
+    }
+    if (menu_controller_) {
+        menu_controller_->ResetIdleTimer();
+    }
+    if (sd_music_ && (sd_music_->IsPlaying() ||
+        sd_music_->GetState() == Esp32SdMusic::PlayerState::Paused)) {
+        StartMediaLoadingVisualizer(MediaType::SdMusic, "");
+        if (host_) host_->ShowNotification(direction > 0 ? "Prev" : "Next");
+        if (direction > 0) sd_music_->Prev();
+        else sd_music_->Next();
+        return true;
+    }
+    if (music_ && (music_->IsPlaying() || music_->IsDownloading())) {
+        StartMediaLoadingVisualizer(MediaType::OnlineMusic, music_->GetTitle());
+        if (host_) {
+            host_->ShowNotification(direction > 0 ? "Prev" : "Next");
+            host_->Schedule([this, direction]() {
+                bool ok = (direction > 0) ? music_->PrevTrack() : music_->NextTrack();
+                if (!ok) {
+                    EndMediaLoading(true);
+                }
+            });
+        }
+        return true;
+    }
+    if (radio_ && (radio_->IsPlaying() || radio_->IsDownloading())) {
+        StartMediaLoadingVisualizer(MediaType::Radio, radio_->GetCurrentStation());
+        if (host_) {
+            host_->ShowNotification(direction > 0 ? "Prev" : "Next");
+            struct RadioSwitchCtx {
+                GlobyBridge* bridge;
+                Esp32Radio* radio;
+                IGlobyHost* host;
+                bool prev;
+            };
+            auto* ctx = new RadioSwitchCtx{this, radio_.get(), host_, direction > 0};
+            if (xTaskCreate([](void* arg) {
+                    auto* c = static_cast<RadioSwitchCtx*>(arg);
+                    bool ok = c->radio && (c->prev ? c->radio->PrevStation() : c->radio->NextStation());
+                    if (!ok && c->host) {
+                        c->host->Schedule([b = c->bridge]() {
+                            b->EndMediaLoading(true);
+                        });
+                    }
+                    delete c;
+                    vTaskDelete(nullptr);
+                }, "radio_switch", 10240, ctx, 4, nullptr) != pdPASS) {
+                delete ctx;
+                EndMediaLoading(false);
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+bool GlobyBridge::OnVolumeLongPress(int direction) {
+    if (menu_controller_ && menu_controller_->IsMainMenuVisible()) {
+        return menu_controller_->MoveMainMenu(direction > 0 ? -1 : 1);
+    }
+    if (menu_controller_) {
+        menu_controller_->ResetIdleTimer();
+    }
+    if (!host_) return false;
+    int vol = std::clamp(host_->GetVolume() + (direction > 0 ? 10 : -10), 0, 100);
+    host_->SetVolume(vol);
+    host_->ShowNotification("Volume: " + std::to_string(vol) + "%");
+    return true;
+}
+
+} // namespace globy

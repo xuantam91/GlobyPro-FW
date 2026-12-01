@@ -1,0 +1,1005 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <title>GLOBY TECH – Network Configuration</title>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="referrer no-referrer">
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+
+    <style>
+        :root {
+            --bg-main: #f4f7fc;
+            --bg-soft: #eef3fb;
+            --card: rgba(255, 255, 255, 0.72);
+            --card-strong: rgba(255, 255, 255, 0.86);
+            --line: rgba(126, 143, 170, 0.26);
+            --text-main: #152033;
+            --text-sub: #62708b;
+            --accent: #2f80ff;
+            --accent-2: #55a9ff;
+            --accent-soft: rgba(47, 128, 255, 0.14);
+            --danger: #dc4a5a;
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+            color: var(--text-main);
+            background:
+                radial-gradient(circle at 18% 0%, #eaf2ff 0%, rgba(234, 242, 255, 0) 52%),
+                radial-gradient(circle at 88% 100%, #fbefff 0%, rgba(251, 239, 255, 0) 48%),
+                linear-gradient(180deg, #f9fbff 0%, var(--bg-main) 100%);
+            padding: 0;
+        }
+
+        .page {
+            width: 100%;
+            max-width: 1100px;
+            padding: 20px 14px;
+            display: grid;
+            grid-template-columns: minmax(0, 3fr) minmax(0, 2.4fr);
+            gap: 20px;
+            align-items: stretch;
+        }
+
+        .card,
+        .guide-card {
+            border-radius: 24px;
+            border: 1px solid var(--line);
+            background: var(--card);
+            box-shadow:
+                0 18px 42px rgba(54, 84, 130, 0.12),
+                inset 0 1px 0 rgba(255, 255, 255, 0.62);
+            backdrop-filter: blur(16px) saturate(130%);
+            -webkit-backdrop-filter: blur(16px) saturate(130%);
+        }
+
+        .card {
+            position: relative;
+            overflow: hidden;
+            padding: 20px;
+        }
+
+        .card::before {
+            content: "";
+            position: absolute;
+            inset: 0;
+            background:
+                radial-gradient(circle at 8% 6%, rgba(110, 186, 255, 0.20), transparent 38%),
+                radial-gradient(circle at 92% 8%, rgba(255, 181, 216, 0.17), transparent 40%);
+            pointer-events: none;
+        }
+
+        .card > * {
+            position: relative;
+            z-index: 1;
+        }
+
+        .card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 12px;
+            margin-bottom: 14px;
+        }
+
+        .brand {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        .brand-logo {
+            width: 40px;
+            height: 40px;
+            border-radius: 14px;
+            display: grid;
+            place-items: center;
+            font-size: 19px;
+            font-weight: 800;
+            color: #fff;
+            flex-shrink: 0;
+            background: linear-gradient(145deg, var(--accent-2), var(--accent));
+            box-shadow: 0 8px 20px rgba(47, 128, 255, 0.35);
+        }
+
+        .brand-text-main {
+            font-size: 18px;
+            font-weight: 800;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            color: #1f324f;
+        }
+
+        .brand-text-sub {
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 0.14em;
+            color: var(--text-sub);
+        }
+
+        .language-switch {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            background: var(--card-strong);
+            border-radius: 999px;
+            padding: 4px 10px;
+            border: 1px solid var(--line);
+        }
+
+        .language-switch span {
+            font-size: 11px;
+            color: var(--text-sub);
+            text-transform: uppercase;
+            letter-spacing: 0.16em;
+        }
+
+        .language-switch select {
+            padding: 4px 8px;
+            border-radius: 999px;
+            border: 1px solid var(--line);
+            background: #fff;
+            color: var(--text-main);
+            font-size: 11px;
+            outline: none;
+        }
+
+        .tabs {
+            display: inline-flex;
+            padding: 4px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.72);
+            border: 1px solid var(--line);
+            margin-bottom: 10px;
+            gap: 4px;
+        }
+
+        .tab {
+            padding: 8px 18px;
+            border-radius: 999px;
+            cursor: pointer;
+            font-size: 13px;
+            border: none;
+            background: transparent;
+            color: #5f6f8b;
+            transition: background 0.14s ease, color 0.14s ease;
+        }
+
+        .tab.active {
+            background: linear-gradient(140deg, #f0f7ff, #d9ebff);
+            color: #174f9f;
+            font-weight: 600;
+            box-shadow: inset 0 0 0 1px rgba(47, 128, 255, 0.18);
+        }
+
+        .tab-content {
+            display: none;
+            border-radius: 18px;
+            padding: 18px 18px 16px;
+            border: 1px solid var(--line);
+            background: var(--card-strong);
+            margin-top: 8px;
+        }
+
+        .tab-content.active { display: block; }
+
+        h3 { margin: 0 0 10px; font-size: 15px; color: #1d2d49; }
+        p { margin: 8px 0; font-size: 13px; }
+
+        label {
+            display: block;
+            margin-bottom: 4px;
+            font-size: 13px;
+            font-weight: 600;
+            color: #2a3b59;
+        }
+
+        input[type="text"],
+        input[type="password"],
+        select {
+            width: 100%;
+            padding: 9px 10px;
+            font-size: 13px;
+            border-radius: 11px;
+            border: 1px solid var(--line);
+            background: rgba(255, 255, 255, 0.92);
+            color: var(--text-main);
+            outline: none;
+            transition: border-color 0.14s ease, box-shadow 0.14s ease;
+        }
+
+        input[type="text"]::placeholder,
+        input[type="password"]::placeholder { color: #8b96ad; }
+
+        input[type="text"]:focus,
+        input[type="password"]:focus,
+        select:focus {
+            border-color: rgba(47, 128, 255, 0.56);
+            box-shadow: 0 0 0 3px var(--accent-soft);
+        }
+
+        input[type="submit"] {
+            width: auto;
+            min-width: 120px;
+            padding: 9px 20px;
+            border-radius: 999px;
+            border: 1px solid rgba(47, 128, 255, 0.28);
+            background: linear-gradient(135deg, var(--accent-2), var(--accent));
+            color: #fff;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            box-shadow: 0 10px 20px rgba(47, 128, 255, 0.22);
+            transition: filter 0.12s ease, transform 0.05s ease;
+        }
+
+        input[type="submit"]:hover { filter: brightness(1.05); }
+        input[type="submit"]:active { transform: translateY(1px); }
+
+        input[type="submit"]:disabled {
+            background: #b6c0d3;
+            border-color: #b6c0d3;
+            box-shadow: none;
+            cursor: not-allowed;
+            opacity: 0.85;
+        }
+
+        .clear-btn {
+            padding: 5px 10px;
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            background: rgba(255, 255, 255, 0.9);
+            color: #445675;
+            cursor: pointer;
+        }
+
+        .clear-btn:hover { background: #ffffff; }
+
+        #remember_bssid,
+        #sleep_mode { width: auto; }
+
+        #saved_list_container {
+            margin-bottom: 12px;
+            padding: 10px 12px;
+            border-radius: 12px;
+            background: rgba(255, 255, 255, 0.72);
+            border: 1px solid var(--line);
+        }
+
+        #saved_list {
+            padding-left: 16px;
+            margin: 0;
+            list-style: none;
+        }
+
+        #saved_list li {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 13px;
+            margin: 4px 0;
+            gap: 6px;
+        }
+
+        #saved_list button {
+            border-radius: 999px;
+            border: 1px solid var(--line);
+            background: #fff;
+            color: #445675;
+            font-size: 11px;
+            padding: 3px 7px;
+            cursor: pointer;
+        }
+
+        #ap_list { margin-top: 12px; font-size: 13px; }
+        #ap_list p { margin-top: 0; }
+        #ap_list .scanning { font-style: italic; color: var(--text-sub); }
+
+        #ap_list a {
+            display: block;
+            margin-top: 6px;
+            color: #1f5ea8;
+            text-decoration: none;
+            font-size: 13px;
+            background: rgba(255, 255, 255, 0.8);
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            padding: 7px 9px;
+        }
+
+        #ap_list a:hover { background: #fff; }
+
+        .error { color: var(--danger); font-size: 13px; }
+
+        .toast {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(33, 50, 82, 0.9);
+            color: #fff;
+            padding: 12px 22px;
+            border-radius: 12px;
+            z-index: 1000;
+            opacity: 0;
+            transition: opacity 0.18s ease-in-out;
+            min-width: 190px;
+            text-align: center;
+            font-size: 14px;
+        }
+
+        .toast.show { opacity: 1; }
+
+        .loading-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(245, 249, 255, 0.72);
+            backdrop-filter: blur(6px);
+            z-index: 2000;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .loading-overlay.show { display: flex; }
+
+        .loading-content {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 14px;
+            color: #2a4b7d;
+        }
+
+        .loading-spinner {
+            width: 54px;
+            height: 54px;
+            border: 5px solid rgba(47, 128, 255, 0.2);
+            border-top-color: var(--accent);
+            border-radius: 50%;
+            animation: spin 0.9s linear infinite;
+        }
+
+        .loading-text { font-size: 15px; font-weight: 600; color: #2a4b7d; }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .guide-card {
+            padding: 20px;
+            color: #20304d;
+            background: rgba(255, 255, 255, 0.76);
+        }
+
+        .guide-title {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin: 0 0 10px;
+            font-size: 15px;
+        }
+
+        .guide-title span { font-size: 18px; }
+        .guide-intro { font-size: 13px; color: var(--text-sub); margin: 0 0 10px; }
+
+        .steps {
+            list-style: none;
+            padding: 0;
+            margin: 0 0 10px;
+            counter-reset: step;
+        }
+
+        .steps li {
+            position: relative;
+            padding-left: 24px;
+            margin-bottom: 8px;
+            font-size: 13px;
+            color: #304567;
+        }
+
+        .steps li::before {
+            counter-increment: step;
+            content: counter(step);
+            position: absolute;
+            left: 0;
+            top: 1px;
+            width: 17px;
+            height: 17px;
+            border-radius: 50%;
+            background: linear-gradient(145deg, #ffffff, #dcedff);
+            display: grid;
+            place-items: center;
+            font-size: 11px;
+            font-weight: 700;
+            color: #28558c;
+            border: 1px solid rgba(47, 128, 255, 0.25);
+        }
+
+        .guide-highlight {
+            margin-top: 6px;
+            padding: 8px 9px;
+            border-radius: 12px;
+            font-size: 12px;
+            background: rgba(240, 247, 255, 0.95);
+            border: 1px dashed rgba(47, 128, 255, 0.3);
+            color: #556685;
+        }
+
+        .guide-highlight strong { color: #2d6db9; }
+
+        .guide-section-title {
+            margin: 12px 0 4px;
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 0.12em;
+            color: #7a8cac;
+        }
+
+        .error-list {
+            margin: 0;
+            padding-left: 16px;
+            font-size: 12px;
+            color: #5c6e8e;
+        }
+
+        .error-list li + li { margin-top: 4px; }
+        .help-links { margin-top: 10px; font-size: 12px; color: #62708b; }
+
+        .help-links a {
+            color: #2d6db9;
+            text-decoration: none;
+            font-weight: 600;
+        }
+
+        .help-links a:hover { text-decoration: underline; }
+
+        @media (max-width: 900px) {
+            .page {
+                grid-template-columns: minmax(0, 1fr);
+                max-width: 680px;
+            }
+        }
+
+        @media (max-width: 520px) {
+            .page { padding: 14px 10px; }
+
+            .card,
+            .guide-card {
+                border-radius: 20px;
+                padding: 14px 12px 12px;
+            }
+
+            .card-header {
+                flex-direction: column;
+                align-items: flex-start;
+            }
+
+            .language-switch {
+                margin-left: -2px;
+                margin-top: 6px;
+            }
+
+            .tab-content { padding: 14px 12px 12px; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            * { animation: none !important; transition: none !important; }
+        }
+    </style>
+</head>
+<body>
+    <div class="toast" id="toast"></div>
+
+    <div class="loading-overlay" id="loadingOverlay">
+        <div class="loading-content">
+            <div class="loading-spinner"></div>
+            <div class="loading-text" data-lang="connecting">Connecting...</div>
+        </div>
+    </div>
+
+    <div class="page">
+        <div class="card">
+            <div class="card-header">
+                <div class="brand">
+                    <div class="brand-logo">GT</div>
+                    <div>
+                        <div class="brand-text-main">GLOBY.TECH</div>
+                        <div class="brand-text-sub">Wi-Fi device setup</div>
+                    </div>
+                </div>
+
+                <div class="language-switch">
+                    <span>LANG</span>
+                    <select id="language" onchange="changeLanguage()">
+                        <option value="vi-VN">Tiếng Việt</option>
+                        <option value="en-US">English</option>
+                        <option value="zh-CN">简体中文</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="tabs">
+                <div class="tab active" onclick="switchTab('wifi')" data-lang="wifi_tab">Wi-Fi Config</div>
+                <div class="tab" onclick="switchTab('advanced')" data-lang="advanced_tab">Advanced</div>
+            </div>
+
+            <div id="wifi-tab" class="tab-content active">
+                <div id="saved_list_container" style="display: none;">
+                    <h3 data-lang="saved_wifi">Saved Wi-Fi</h3>
+                    <ul id="saved_list">
+                        <li><span>SSID</span></li>
+                    </ul>
+                </div>
+
+                <div>
+                    <h3 data-lang="new_wifi">New Wi-Fi</h3>
+                    <p class="error" id="error"></p>
+                    <form action="/submit" method="post" onsubmit="submitForm(event)">
+                        <p>
+                            <label for="ssid">SSID:</label>
+                            <input type="text" id="ssid" name="ssid" required readonly>
+                        </p>
+                        <p>
+                            <label for="password" data-lang="password">Password:</label>
+                            <input type="password" id="password" name="password">
+                        </p>
+                        <p style="text-align:center;margin-top:12px;">
+                            <input type="submit" value="Connect" id="button" data-lang-value="connect">
+                        </p>
+                    </form>
+                    <p id="ap_list"></p>
+                </div>
+            </div>
+
+            <div id="advanced-tab" class="tab-content">
+                <form action="/advanced/submit" method="post" onsubmit="submitAdvancedForm(event)">
+                    <div>
+                        <h3 data-lang="advanced_tab">Advanced</h3>
+                        <p class="error" id="advanced_error"></p>
+
+                        <p>
+                            <label for="child_name" data-lang="child_name">Child Name (Idle Screen):</label>
+                            <input type="text" id="child_name" name="child_name" maxlength="18" placeholder="Friend">
+                        </p>
+
+                        <p>
+                            <label for="music_url" data-lang="music_url">Custom MUSIC URL:</label>
+                            <div style="display:flex;align-items:center;gap:10px;">
+                                <input type="text" id="music_url" name="music_url" style="flex:1;">
+                                <button type="button" class="clear-btn" onclick="clearMusicUrl()">❌</button>
+                            </div>
+                        </p>
+
+                        <p>
+                            <label for="ota_url" data-lang="ota_url">Custom OTA URL:</label>
+                            <div style="display:flex;align-items:center;gap:10px;">
+                                <input type="text" id="ota_url" name="ota_url" style="flex:1;">
+                                <button type="button" class="clear-btn" onclick="clearOtaUrl()">❌</button>
+                            </div>
+                        </p>
+
+                        <p style="display:flex;align-items:center;gap:10px;">
+                            <label for="max_tx_power" data-lang="max_tx_power" style="white-space:nowrap;">Wi-Fi Max TX Power:</label>
+                            <select id="max_tx_power" name="max_tx_power">
+                                <option value="8">2 dBm</option>
+                                <option value="20">5 dBm</option>
+                                <option value="28">7 dBm</option>
+                                <option value="34">8 dBm</option>
+                                <option value="44">11 dBm</option>
+                                <option value="52">13 dBm</option>
+                                <option value="56">14 dBm</option>
+                                <option value="60">15 dBm</option>
+                                <option value="66">16 dBm</option>
+                                <option value="72">18 dBm</option>
+                                <option value="80">20 dBm</option>
+                            </select>
+                        </p>
+
+                        <p style="display:flex;align-items:center;gap:10px;">
+                            <label for="remember_bssid" style="margin:0;">
+                                <span data-lang="remember_bssid">Remember BSSID when connecting to Wi-Fi</span>
+                            </label>
+                            <input type="checkbox" id="remember_bssid" name="remember_bssid">
+                        </p>
+
+                        <p style="display:flex;align-items:center;gap:10px;">
+                            <label for="sleep_mode" style="margin:0;">
+                                <span data-lang="sleep_mode">Enable Sleep Mode</span>
+                            </label>
+                            <input type="checkbox" id="sleep_mode" name="sleep_mode">
+                        </p>
+
+                        <p style="text-align:center;margin-top:12px;">
+                            <input type="submit" value="Save" id="advanced_button" data-lang-value="save">
+                        </p>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <div class="guide-card">
+            <h3 class="guide-title">
+                <span>📶</span>
+                Kết nối Wi-Fi cho GLOBY AI
+            </h3>
+            <p class="guide-intro">
+                Chọn tên Wifi, và nhập chính xác mật khẩu wifi mà bạn muốn kết nối.
+            </p>
+            <ol class="steps">
+                <li>
+                Khởi động Globy, sau đó nhấn nút mic, kết nối điện thoại/laptop vào Wifi có tên GLOBY-XXXX (hiện trên máy).
+                </li>
+                <li>
+                Chọn đúng tên và nhập mật khẩu Wifi mà bạn muốn kết nối đến, sau đó ấn nút kết nối.
+                </li>
+                <li>
+                    Khi đã ổn định, vào tab <strong data-lang="advanced_tab">Advanced</strong> để chỉnh URL OTA,
+                    MUSIC hoặc công suất phát Wi-Fi cho phù hợp.
+                </li>
+            </ol>
+            <div class="guide-highlight">
+                <strong>Mẹo nhỏ:</strong> Luôn ưu tiên mạng 2.4&nbsp;GHz cho ESP32. Nếu router phát cả 2.4G và 5G,
+                hãy chọn tên Wi-Fi có đuôi <em>2G</em>, <em>2.4G</em> hoặc không ghi gì.
+            </div>
+
+            <div class="guide-section-title">Sự cố thường gặp</div>
+            <ul class="error-list">
+                <li>Không thấy tên Wi-Fi nhà bạn: Kiểm tra router có bật 2.4G và SSID không ẩn.</li>
+                <li>Nhập đúng mật khẩu nhưng không kết nối: Thử khởi động lại router và thiết bị rồi cấu hình lại.</li>
+                <li>Thiết bị hay rớt mạng: giảm công suất TX hoặc đổi vị trí đặt router cho gần hơn.</li>
+            </ul>
+
+            <div class="help-links">
+                Cần hỗ trợ thêm? Liên hệ Zalo nhóm hỗ trợ Globy.tech:
+                <a href="https://zalo.me/g/bxbsff121" target="_blank" rel="noopener noreferrer">bấm vào đây</a>.
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const button = document.getElementById('button');
+        const error = document.getElementById('error');
+        const ssid = document.getElementById('ssid');
+        let support5G = false;
+
+        const translations = {
+            
+        
+            'en-US': {
+                title: 'Network Configuration',
+                saved_wifi: 'Saved Wi-Fi',
+                new_wifi: 'New Wi-Fi',
+                password: 'Password:',
+                connect: 'Connect',
+                connecting: 'Connecting...',
+                select_wifi: 'Select a 2.4G Wi-Fi from the list below:',
+                select_wifi_5g: 'Select a Wi-Fi from the list below:',
+                scanning: 'Scanning...',
+                wifi_tab: 'Wi-Fi Config',
+                advanced_tab: 'Advanced',
+                child_name: 'Child Name (Idle Screen):',
+                music_url: 'Custom MUSIC URL:',
+                ota_url: 'Custom OTA URL:',
+                max_tx_power: 'Wi-Fi Max TX Power:',
+                remember_bssid: 'Remember BSSID when connecting to Wi-Fi',
+                sleep_mode: 'Enable Sleep Mode',
+                save: 'Save'
+            },
+
+            'vi-VN': {
+                title: 'Cấu hình mạng',
+                saved_wifi: 'Wi-Fi đã lưu',
+                new_wifi: 'Wi-Fi mới',
+                password: 'Mật khẩu:',
+                connect: 'Kết nối',
+                connecting: 'Đang kết nối...',
+                select_wifi: 'Chọn Wi-Fi 2.4G bạn muốn kết nối:',
+                select_wifi_5g: 'Chọn Wi-Fi từ bạn muốn kết nối:',
+                scanning: 'Đang quét...',
+                wifi_tab: 'Cấu hình Wi-Fi',
+                advanced_tab: 'Tùy chọn nâng cao',
+                child_name: 'Tên bé (Màn hình chờ):',
+                music_url: 'Địa chỉ MUSIC tùy chỉnh:',
+                ota_url: 'Địa chỉ OTA tùy chỉnh:',
+                max_tx_power: 'Công suất phát Wi-Fi tối đa:',
+                remember_bssid: 'Ghi nhớ BSSID khi kết nối với Wi-Fi',
+                sleep_mode: 'Bật chế độ ngủ',
+                save: 'Lưu'
+            },
+            'zh-CN': {
+                title: '网络配置',
+                saved_wifi: '已保存的 Wi-Fi',
+                new_wifi: '新的 Wi-Fi',
+                password: '密码:',
+                connect: '连接',
+                connecting: '正在连接...',
+                select_wifi: '从下面列表选择 2.4G Wi-Fi:',
+                select_wifi_5g: '从下面列表选择 Wi-Fi:',
+                scanning: '扫描中...',
+                wifi_tab: 'Wi-Fi 配置',
+                advanced_tab: '高级选项',
+                child_name: '儿童昵称（待机屏）:',
+                music_url: '自定义 MUSIC 地址:',
+                ota_url: '自定义 OTA 地址:',
+                max_tx_power: 'Wi-Fi 最大发射功率:',
+                remember_bssid: '连接 Wi-Fi 时记住 BSSID',
+                sleep_mode: '启用睡眠模式',
+                save: '保存'
+            },
+        }
+
+        const languageMap = {
+            'en': 'en-US', 'en-US': 'en-US',
+            'vi': 'vi-VN', 'vi-VN': 'vi-VN',
+            'zh': 'zh-CN', 'zh-CN': 'zh-CN'
+        };
+
+
+        function getSupportedLanguage(lang) {
+            if (languageMap[lang]) return languageMap[lang];
+            const mainLang = lang.split('-')[0];
+            if (languageMap[mainLang]) return languageMap[mainLang];
+            return 'en-US';
+        }
+
+        function changeLanguage() {
+            const lang = document.getElementById('language').value;
+            if (!translations[lang]) {
+                document.getElementById('language').value = 'en-US';
+                return changeLanguage();
+            }
+            document.title = translations[lang].title;
+            document.querySelectorAll('[data-lang]').forEach(element => {
+                const key = element.getAttribute('data-lang');
+                if (translations[lang][key]) {
+                    element.textContent = translations[lang][key];
+                }
+            });
+            document.querySelectorAll('[data-lang-value]').forEach(element => {
+                const key = element.getAttribute('data-lang-value');
+                if (translations[lang][key]) {
+                    element.value = translations[lang][key];
+                }
+            });
+            const apList = document.getElementById('ap_list');
+            if (apList.firstChild) {
+                const selectText = support5G ? translations[lang].select_wifi_5g : translations[lang].select_wifi;
+                apList.firstChild.textContent = selectText;
+            }
+            localStorage.setItem('preferred_language', lang);
+        }
+
+        function renderSavedList(data) {
+            const savedListContainer = document.getElementById('saved_list_container');
+            const savedList = document.getElementById('saved_list');
+            savedList.innerHTML = '';
+            data.forEach((s, index) => {
+                const li = document.createElement('li');
+                let html = `<span>${s}</span>`;
+                if (index > 0) {
+                    html += ` <span>
+                        <button type="button" onclick="setDefaultItem(this, ${index})">⬆️</button>
+                        <button type="button" onclick="deleteItem(this, ${index})">❌</button>
+                    </span>`;
+                } else {
+                    html += ` <span><button type="button" onclick="deleteItem(this, ${index})">❌</button></span>`;
+                }
+                li.innerHTML = html;
+                savedList.appendChild(li);
+            });
+            savedListContainer.style.display = data.length > 0 ? 'block' : 'none';
+        }
+
+        function deleteItem(item, index) {
+            item.disabled = true;
+            fetch('/saved/delete?index=' + index)
+                .then(response => response.json())
+                .then(() => {
+                    loadSavedList();
+                });
+        }
+
+        function setDefaultItem(item, index) {
+            item.disabled = true;
+            fetch('/saved/set_default?index=' + index)
+                .then(response => response.json())
+                .then(() => {
+                    loadSavedList();
+                });
+        }
+
+        function loadSavedList() {
+            fetch('/saved/list')
+                .then(response => response.json())
+                .then(data => {
+                    renderSavedList(data);
+                });
+        }
+
+        function loadAPList() {
+            if (button.disabled) return;
+            const lang = document.getElementById('language').value;
+            const apList = document.getElementById('ap_list');
+            const hasExistingAPs = apList.querySelector('a') !== null;
+            if (!hasExistingAPs) {
+                apList.innerHTML = '<p class="scanning">' + translations[lang].scanning + '</p>';
+            }
+            fetch('/scan')
+                .then(response => response.json())
+                .then(data => {
+                    support5G = data.support_5g;
+                    const selectText = support5G ? translations[lang].select_wifi_5g : translations[lang].select_wifi;
+                    apList.innerHTML = '<p>' + selectText + '</p>';
+                    data.aps.forEach(ap => {
+                        const link = document.createElement('a');
+                        link.href = '#';
+                        link.textContent = ap.ssid + ' (' + ap.rssi + ' dBm)';
+                        if (ap.authmode === 0) {
+                            link.textContent += ' 🌐';
+                        } else {
+                            link.textContent += ' 🔒';
+                        }
+                        link.addEventListener('click', () => {
+                            ssid.value = ap.ssid;
+                        });
+                        apList.appendChild(link);
+                    });
+                    setTimeout(loadAPList, 5000);
+                })
+                .catch(() => {
+                    setTimeout(loadAPList, 5000);
+                });
+        }
+
+        async function submitForm(event) {
+            event.preventDefault();
+            button.disabled = true;
+            error.textContent = '';
+            const loadingOverlay = document.getElementById('loadingOverlay');
+            loadingOverlay.classList.add('show');
+            const payload = {
+                ssid: ssid.value,
+                password: document.getElementById('password').value
+            };
+            try {
+                const response = await fetch('/submit', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(payload)
+                });
+                const data = await response.json();
+                if (!data.success) {
+                    throw new Error(data.error || 'Connection failed');
+                }
+                button.disabled = false;
+                window.location.href = '/done.html';
+            } catch (err) {
+                loadingOverlay.classList.remove('show');
+                error.textContent = err.message;
+                button.disabled = false;
+            }
+        }
+
+        async function submitAdvancedForm(event) {
+            event.preventDefault();
+            const advancedButton = document.getElementById('advanced_button');
+            const advancedError = document.getElementById('advanced_error');
+            advancedButton.disabled = true;
+            advancedError.textContent = '';
+            const config = {
+                child_name: document.getElementById('child_name').value.trim(),
+                music_url: document.getElementById('music_url').value,
+                ota_url: document.getElementById('ota_url').value,
+                max_tx_power: parseInt(document.getElementById('max_tx_power').value),
+                remember_bssid: document.getElementById('remember_bssid').checked,
+                sleep_mode: document.getElementById('sleep_mode').checked
+            };
+            try {
+                const response = await fetch('/advanced/submit', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(config)
+                });
+                const data = await response.json();
+                if (!data.success) {
+                    throw new Error(data.error || 'Save failed');
+                }
+                advancedButton.disabled = false;
+                showToast('Configuration saved');
+            } catch (err) {
+                advancedError.textContent = err.message;
+                advancedButton.disabled = false;
+            }
+        }
+
+        function switchTab(tabName) {
+            document.querySelectorAll('.tab-content').forEach(content => {
+                content.classList.remove('active');
+            });
+            document.querySelectorAll('.tab').forEach(tab => {
+                tab.classList.remove('active');
+            });
+            document.getElementById(tabName + '-tab').classList.add('active');
+            document.querySelector(`.tab[onclick="switchTab('${tabName}')"]`).classList.add('active');
+        }
+
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            toast.textContent = message;
+            toast.classList.add('show');
+            setTimeout(() => {
+                toast.classList.remove('show');
+            }, 3000);
+        }
+
+        async function loadAdvancedConfig() {
+            try {
+                const response = await fetch('/advanced/config');
+                const data = await response.json();
+                if (data.music_url) {
+                    document.getElementById('music_url').value = data.music_url;
+                }
+                if (data.child_name !== undefined) {
+                    document.getElementById('child_name').value = data.child_name;
+                }
+                if (data.ota_url) {
+                    document.getElementById('ota_url').value = data.ota_url;
+                }
+                if (data.max_tx_power) {
+                    document.getElementById('max_tx_power').value = data.max_tx_power;
+                }
+                if (data.remember_bssid !== undefined) {
+                    document.getElementById('remember_bssid').checked = data.remember_bssid;
+                }
+                if (data.sleep_mode !== undefined) {
+                    document.getElementById('sleep_mode').checked = data.sleep_mode;
+                }
+            } catch (e) {
+            }
+        }
+
+        function clearMusicUrl() {
+            document.getElementById('music_url').value = '';
+        }
+
+        function clearOtaUrl() {
+            document.getElementById('ota_url').value = '';
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            const urlParams = new URLSearchParams(window.location.search);
+            const langParam = urlParams.get('lang');
+            const browserLang = navigator.language || navigator.userLanguage;
+            const savedLang = langParam ||
+                localStorage.getItem('preferred_language') ||
+                getSupportedLanguage(browserLang);
+            document.getElementById('language').value = savedLang;
+            changeLanguage();
+            loadSavedList();
+            loadAPList();
+            loadAdvancedConfig();
+        });
+
+        window.addEventListener('pageshow', (event) => {
+            if (event.persisted) {
+                loadSavedList();
+            }
+        });
+
+        ssid.addEventListener('touchstart', () => {
+            ssid.removeAttribute('readonly');
+            ssid.focus();
+        }, { once: true });
+    </script>
+</body>
+</html>
