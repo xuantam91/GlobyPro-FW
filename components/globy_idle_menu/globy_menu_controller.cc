@@ -80,6 +80,9 @@ bool GlobyMenuController::MoveMainMenu(int delta) {
 }
 
 void GlobyMenuController::CloseMenuPicker() {
+    if (picker_ctx_ == MenuPickerContext::ThemeSettingAction && idle_screen_) {
+        idle_screen_->RestoreSavedTheme();
+    }
     picker_ctx_ = MenuPickerContext::None;
     picker_title_.clear();
     picker_items_.clear();
@@ -294,12 +297,29 @@ bool GlobyMenuController::RefreshMenuPickerDisplay() {
             item.icon = ic;
             item.is_back = is_back;
             if (!is_back) {
-                item.has_custom_colors = true;
-                item.bg = pal.bg;
-                item.sel_bg = pal.sel_bg;
-                item.border = pal.bd;
-                item.sel_border = pal.sel_bd;
-                item.accent = pal.accent;
+                if (picker_ctx_ == MenuPickerContext::ThemeSettingAction && mapped >= 0 && mapped <= 4) {
+                    static constexpr CardPalette kThemeCards[5] = {
+                        {0x4A1D32, 0x7A284E, 0x9E476E, 0xFF9AB7, 0xFF9AB7}, // Candy Pink
+                        {0x4D2A12, 0x7D451B, 0xA85F28, 0xFFB067, 0xFFB067}, // Sunny Orange
+                        {0x1A3654, 0x295480, 0x4A78A8, 0x9EC5E6, 0x9EC5E6}, // Pastel Blue
+                        {0x473812, 0x755D1C, 0xA6862B, 0xFCE89B, 0xFCE89B}, // Butter Yellow
+                        {0x11243B, 0x1D344D, 0x294E6B, 0x79D2FF, 0x79D2FF}, // Dark Premium
+                    };
+                    const auto& tp = kThemeCards[mapped];
+                    item.has_custom_colors = true;
+                    item.bg = tp.bg;
+                    item.sel_bg = tp.sel_bg;
+                    item.border = tp.bd;
+                    item.sel_border = tp.sel_bd;
+                    item.accent = tp.accent;
+                } else {
+                    item.has_custom_colors = true;
+                    item.bg = pal.bg;
+                    item.sel_bg = pal.sel_bg;
+                    item.border = pal.bd;
+                    item.sel_border = pal.sel_bd;
+                    item.accent = pal.accent;
+                }
             }
             card_items.push_back(std::move(item));
         }
@@ -316,13 +336,13 @@ bool GlobyMenuController::MoveMenuPicker(int delta) {
     if (picker_ctx_ == MenuPickerContext::None || picker_items_.empty()) return false;
 
     if (picker_ctx_ == MenuPickerContext::VolumeAdjust && host_) {
-        int vol = std::clamp(host_->GetVolume() + (delta > 0 ? 5 : -5), 0, 100);
+        int vol = std::clamp(host_->GetVolume() + (delta < 0 ? 5 : -5), 0, 100);
         host_->SetVolume(vol);
         picker_items_[0] = "Volume: " + std::to_string(vol) + "%";
         return RefreshMenuPickerDisplay();
     }
     if (picker_ctx_ == MenuPickerContext::BrightnessAdjust && host_) {
-        int br = std::clamp(host_->GetBrightness() + (delta > 0 ? 10 : -10), 10, 100);
+        int br = std::clamp(host_->GetBrightness() + (delta < 0 ? 10 : -10), 10, 100);
         host_->SetBrightness(br);
         picker_items_[0] = "Brightness: " + std::to_string(br) + "%";
         return RefreshMenuPickerDisplay();
@@ -683,12 +703,17 @@ bool GlobyMenuController::OpenLcdSettingPicker() {
 }
 
 bool GlobyMenuController::OpenThemeSettingPicker() {
+    int cur = 0;
     if (idle_screen_) {
-        original_theme_ = static_cast<int>(idle_screen_->GetTheme());
+        cur = static_cast<int>(idle_screen_->GetTheme());
+        original_theme_ = cur;
     }
-    std::vector<std::string> items = {"Back", "Pink", "Orange", "Blue Pastel", "Yellow"};
-    std::vector<int> map = {-1, 0, 1, 2, 3};
-    return OpenMenuPicker(MenuPickerContext::ThemeSettingAction, "Theme", items, 0, map);
+    std::vector<std::string> items = {
+        "Back", "Candy Pink", "Sunny Orange", "Pastel Blue", "Butter Yellow", "Dark Premium"
+    };
+    std::vector<int> map = {-1, 0, 1, 2, 3, 4};
+    int initial_idx = (cur >= 0 && cur <= 4) ? (cur + 1) : 1;
+    return OpenMenuPicker(MenuPickerContext::ThemeSettingAction, "Theme", items, initial_idx, map);
 }
 
 bool GlobyMenuController::OpenWifiPicker() {
@@ -703,6 +728,9 @@ bool GlobyMenuController::OpenWifiPicker() {
         auto saved = host_->GetSavedWifiList();
         for (size_t i = 0; i < saved.size(); ++i) {
             std::string row = saved[i].ssid;
+            if (saved[i].rssi > -120) {
+                row += " (" + std::to_string(saved[i].rssi) + "dBm)";
+            }
             if (saved[i].is_current) {
                 row += " - connected";
             }
@@ -1150,11 +1178,14 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
         case MenuPickerContext::ThemeSettingAction:
             if (item == -1) {
                 if (idle_screen_) idle_screen_->RestoreSavedTheme();
+                ok = OpenSoundScreenPicker();
+                keep_open = ok;
             } else if (idle_screen_) {
                 idle_screen_->SetTheme(static_cast<IdleScreen::Theme>(item));
+                idle_screen_->ClearMainMenuPicker();
+                ok = true;
+                keep_open = false;
             }
-            ok = OpenSoundScreenPicker();
-            keep_open = ok;
             break;
 
         case MenuPickerContext::WifiAction:

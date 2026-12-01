@@ -421,6 +421,10 @@ bool GlobyBridge::OnVolumeLongPress(int direction) {
         return GlobyLearn::GetInstance().OnVolumeLongPress(direction);
     }
     if (menu_controller_ && menu_controller_->IsMainMenuVisible()) {
+        if (direction > 0 && menu_controller_->IsMenuPickerVisible()) {
+            menu_controller_->CloseMenuPicker();
+            return true;
+        }
         return menu_controller_->MoveMainMenu(direction > 0 ? -1 : 1);
     }
     if (menu_controller_) {

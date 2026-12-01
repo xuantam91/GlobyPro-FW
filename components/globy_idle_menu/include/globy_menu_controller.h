@@ -24,6 +24,7 @@ public:
 
     bool ToggleMainMenu();
     bool IsMainMenuVisible() const;
+    bool IsMenuPickerVisible() const { return picker_ctx_ != MenuPickerContext::None; }
     bool MoveMainMenu(int delta);
     bool ActivateMainMenuSelection();
     void CloseMenuPicker();

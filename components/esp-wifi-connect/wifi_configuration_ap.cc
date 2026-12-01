@@ -743,22 +743,21 @@ void WifiConfigurationAp::StartWebServer()
                 }
             }
 
-            // 保存OTA URL (dual-flow: ota_url_custom + legacy ota_url)
+            // 保存OTA URL (custom OTA goes to ota_url_custom; never overwrite primary Xiaozhi OTA with ota.globy.tech)
             cJSON *ota_url_save = cJSON_GetObjectItem(json, "ota_url");
             if (cJSON_IsString(ota_url_save) && ota_url_save->valuestring) {
                 this_->ota_url_ = ota_url_save->valuestring;
                 err = nvs_set_str(nvs, "ota_url_custom", this_->ota_url_.c_str());
                 if (err != ESP_OK) {
                     ESP_LOGE(TAG, "Failed to save custom OTA URL: %d", err);
-                }
-                err = nvs_set_str(nvs, "ota_url", this_->ota_url_.c_str());
-                if (err != ESP_OK) {
-                    ESP_LOGE(TAG, "Failed to save OTA URL: %d", err);
                     nvs_close(nvs);
                     cJSON_Delete(json);
                     httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
                                         "Failed to save OTA URL");
                     return ESP_FAIL;
+                }
+                if (this_->ota_url_.find("ota.globy.tech") == std::string::npos) {
+                    nvs_set_str(nvs, "ota_url", this_->ota_url_.c_str());
                 }
             }
 

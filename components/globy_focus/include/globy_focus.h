@@ -126,6 +126,7 @@ private:
     // Mode Select screen widgets (3 visible sliding cards over 4 items)
     lv_obj_t* mode_box_ = nullptr;
     lv_obj_t* mode_title_ = nullptr;
+    lv_obj_t* mode_dots_[3] = {nullptr, nullptr, nullptr};
     lv_obj_t* mode_cards_[3] = {nullptr, nullptr, nullptr};
     lv_obj_t* mode_card_icons_[3] = {nullptr, nullptr, nullptr};
     lv_obj_t* mode_card_labels_[3] = {nullptr, nullptr, nullptr};

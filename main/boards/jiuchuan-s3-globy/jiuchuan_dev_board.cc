@@ -755,7 +755,7 @@ public:
         auto display = GetDisplay();
         if (display) {
             display->SetStatus("Booting...");
-            display->SetChatMessage("system", "Vol- : Cai dat Wi-Fi  |  Vol+ : Che do Offline");
+            display->SetChatMessage("system", "Vol-: Wi-Fi Setup | Vol+: Offline");
         }
 
         // Wait up to 3.5 seconds for Vol+ (Offline) or Vol- (Wi-Fi Config)
@@ -793,7 +793,7 @@ public:
         // Vol+ pressed -> confirm Offline Mode
         if (display) {
             display->SetStatus("Offline?");
-            display->SetChatMessage("system", "Su dung che do Offline?\nVol+: CO    Vol-: KHONG");
+            display->SetChatMessage("system", "Offline Mode?\nVol+: Yes   Vol-: No");
         }
         while (GpioManager::GetLevel(WIFI_BUTTON_GPIO) == 0) {
             vTaskDelay(pdMS_TO_TICKS(10));

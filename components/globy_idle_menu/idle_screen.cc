@@ -1,4 +1,5 @@
 #include "idle_screen.h"
+#include "idle_ui_assets.h"
 #include "globy_host_if.h"
 #include "globy_bridge.h"
 #include "globy_focus.h"
@@ -7,6 +8,7 @@
 #include <material_symbols.h>
 
 LV_FONT_DECLARE(font_material_symbols_20_4);
+LV_FONT_DECLARE(lv_font_clock_68);
 
 #include <esp_log.h>
 #include <esp_random.h>
@@ -109,6 +111,21 @@ ThemePalette GetThemePalette(IdleScreen::Theme theme) {
             .greeting_name = 0xFFFFFF,
         };
     }
+    if (theme == IdleScreen::Theme::Dark) {
+        return {
+            .bg_top = 0x11243B,
+            .bg_bottom = 0x11243B,
+            .logo = 0xF2F7FF,
+            .slogan = 0xA4BFD8,
+            .card_bg = 0x1D344D,
+            .card_border = 0x294E6B,
+            .time_text = 0xF2F7FF,
+            .weekday_chip_bg = 0x294E6B,
+            .date_chip_bg = 0x79D2FF,
+            .greeting_text = 0xA4BFD8,
+            .greeting_name = 0xF2F7FF,
+        };
+    }
 
     return {
         .bg_top = 0xFFB5C8,
@@ -134,6 +151,8 @@ IdleScreen::Theme NextTheme(IdleScreen::Theme theme) {
         case IdleScreen::Theme::BluePastel:
             return IdleScreen::Theme::Yellow;
         case IdleScreen::Theme::Yellow:
+            return IdleScreen::Theme::Dark;
+        case IdleScreen::Theme::Dark:
         default:
             return IdleScreen::Theme::Pink;
     }
@@ -149,9 +168,28 @@ const char* ThemeName(IdleScreen::Theme theme) {
             return "blue";
         case IdleScreen::Theme::Yellow:
             return "yellow";
+        case IdleScreen::Theme::Dark:
+            return "dark";
         default:
             return "unknown";
     }
+}
+
+std::string Utf8Truncate(const std::string& s, size_t max_chars) {
+    std::string out;
+    size_t count = 0;
+    for (size_t i = 0; i < s.size() && count < max_chars;) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        size_t char_len = 1;
+        if ((c & 0xE0) == 0xC0) char_len = 2;
+        else if ((c & 0xF0) == 0xE0) char_len = 3;
+        else if ((c & 0xF8) == 0xF0) char_len = 4;
+        if (i + char_len > s.size()) break;
+        out.append(s, i, char_len);
+        i += char_len;
+        ++count;
+    }
+    return out;
 }
 
 const std::array<const char*, 4> kGreetingTemplates = {
@@ -191,6 +229,12 @@ IdleScreen::IdleScreen(globy::IGlobyHost* host)
       info_row_(nullptr),
       weekday_chip_(nullptr),
       date_chip_(nullptr),
+      day_night_icon_img_(nullptr),
+      companion_card_(nullptr),
+      companion_mascot_img_(nullptr),
+      companion_icon_lbl_(nullptr),
+      companion_title_lbl_(nullptr),
+      companion_sub_lbl_(nullptr),
       menu_panel_(nullptr),
       menu_stage_(nullptr),
       menu_title_(nullptr),
@@ -209,7 +253,7 @@ IdleScreen::IdleScreen(globy::IGlobyHost* host)
       bottom_line_text_cache_() {
     if (host_) {
         int saved_theme = host_->GetSettingsInt("idle_screen", "theme", -1);
-        if (saved_theme < static_cast<int>(Theme::Pink) || saved_theme > static_cast<int>(Theme::Yellow)) {
+        if (saved_theme < static_cast<int>(Theme::Pink) || saved_theme > static_cast<int>(Theme::Dark)) {
             saved_theme = DEFAULT_THEME_VAL;
             host_->SetSettingsInt("idle_screen", "theme", saved_theme);
         }
@@ -370,14 +414,15 @@ bool IdleScreen::ToggleMainMenu() {
                 lv_obj_clear_flag(row, LV_OBJ_FLAG_HIDDEN);
             }
         }
-        if (clock_row_ != nullptr) {
-            lv_obj_add_flag(clock_row_, LV_OBJ_FLAG_HIDDEN);
-        }
-        if (info_row_ != nullptr) {
-            lv_obj_add_flag(info_row_, LV_OBJ_FLAG_HIDDEN);
-        }
+        if (day_night_icon_img_) lv_obj_add_flag(day_night_icon_img_, LV_OBJ_FLAG_HIDDEN);
+        if (time_label_) lv_obj_add_flag(time_label_, LV_OBJ_FLAG_HIDDEN);
+        if (date_label_) lv_obj_add_flag(date_label_, LV_OBJ_FLAG_HIDDEN);
+        if (companion_card_) lv_obj_add_flag(companion_card_, LV_OBJ_FLAG_HIDDEN);
         if (greeting_label_ != nullptr) {
             lv_obj_add_flag(greeting_label_, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (slogan_label_ != nullptr) {
+            lv_obj_clear_flag(slogan_label_, LV_OBJ_FLAG_HIDDEN);
         }
         if (menu_hint_label_ != nullptr) {
             lv_obj_add_flag(menu_hint_label_, LV_OBJ_FLAG_HIDDEN);
@@ -389,12 +434,13 @@ bool IdleScreen::ToggleMainMenu() {
         if (menu_stage_ != nullptr) {
             lv_obj_add_flag(menu_stage_, LV_OBJ_FLAG_HIDDEN);
         }
-        if (clock_row_ != nullptr) {
-            lv_obj_clear_flag(clock_row_, LV_OBJ_FLAG_HIDDEN);
+        if (slogan_label_ != nullptr) {
+            lv_obj_add_flag(slogan_label_, LV_OBJ_FLAG_HIDDEN);
         }
-        if (info_row_ != nullptr) {
-            lv_obj_clear_flag(info_row_, LV_OBJ_FLAG_HIDDEN);
-        }
+        if (day_night_icon_img_) lv_obj_clear_flag(day_night_icon_img_, LV_OBJ_FLAG_HIDDEN);
+        if (time_label_) lv_obj_clear_flag(time_label_, LV_OBJ_FLAG_HIDDEN);
+        if (date_label_) lv_obj_clear_flag(date_label_, LV_OBJ_FLAG_HIDDEN);
+        if (companion_card_) lv_obj_clear_flag(companion_card_, LV_OBJ_FLAG_HIDDEN);
         if (greeting_label_ != nullptr) {
             lv_obj_clear_flag(greeting_label_, LV_OBJ_FLAG_HIDDEN);
         }
@@ -436,12 +482,11 @@ bool IdleScreen::SelectMainMenuItem() {
     if (menu_panel_ != nullptr) {
         GlobyDisplayLock lock(host_);
         lv_obj_add_flag(menu_panel_, LV_OBJ_FLAG_HIDDEN);
-        if (clock_row_ != nullptr) {
-            lv_obj_clear_flag(clock_row_, LV_OBJ_FLAG_HIDDEN);
-        }
-        if (info_row_ != nullptr) {
-            lv_obj_clear_flag(info_row_, LV_OBJ_FLAG_HIDDEN);
-        }
+        if (slogan_label_ != nullptr) lv_obj_add_flag(slogan_label_, LV_OBJ_FLAG_HIDDEN);
+        if (day_night_icon_img_) lv_obj_clear_flag(day_night_icon_img_, LV_OBJ_FLAG_HIDDEN);
+        if (time_label_) lv_obj_clear_flag(time_label_, LV_OBJ_FLAG_HIDDEN);
+        if (date_label_) lv_obj_clear_flag(date_label_, LV_OBJ_FLAG_HIDDEN);
+        if (companion_card_) lv_obj_clear_flag(companion_card_, LV_OBJ_FLAG_HIDDEN);
         if (greeting_label_ != nullptr) {
             lv_obj_clear_flag(greeting_label_, LV_OBJ_FLAG_HIDDEN);
         }
@@ -627,8 +672,14 @@ bool IdleScreen::SetCardMenuPicker(const std::string& title,
     const int start = (total > 3) ? std::clamp(sel_idx - 1, 0, total - 3) : 0;
 
     GlobyDisplayLock lock(host_);
-    lv_obj_set_style_bg_color(menu_panel_, lv_color_hex(theme.bg), 0);
-    lv_obj_set_style_bg_opa(menu_panel_, LV_OPA_COVER, 0);
+    const bool is_theme_picker = (title == "Theme");
+    if (is_theme_picker) {
+        // Transparent overlay so live PreviewTheme() background shows behind cards
+        lv_obj_set_style_bg_opa(menu_panel_, LV_OPA_TRANSP, 0);
+    } else {
+        lv_obj_set_style_bg_color(menu_panel_, lv_color_hex(theme.bg), 0);
+        lv_obj_set_style_bg_opa(menu_panel_, LV_OPA_COVER, 0);
+    }
 
     for (auto* row : menu_rows_) {
         if (row != nullptr) lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
@@ -637,13 +688,23 @@ bool IdleScreen::SetCardMenuPicker(const std::string& title,
     if (menu_hint_label_) lv_obj_add_flag(menu_hint_label_, LV_OBJ_FLAG_HIDDEN);
     if (menu_wifi_guide_label_) lv_obj_add_flag(menu_wifi_guide_label_, LV_OBJ_FLAG_HIDDEN);
 
+    if (is_theme_picker) {
+        const bool is_dark = (current_theme_ == Theme::Dark);
+        if (logo_img_) lv_obj_add_flag(logo_img_, LV_OBJ_FLAG_HIDDEN);
+        if (slogan_label_) lv_obj_add_flag(slogan_label_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_text_color(card_picker_title_, lv_color_hex(is_dark ? 0xF1F5F9 : 0x432818), 0);
+    } else {
+        if (logo_img_) lv_obj_clear_flag(logo_img_, LV_OBJ_FLAG_HIDDEN);
+        if (slogan_label_ && menu_visible_) lv_obj_clear_flag(slogan_label_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_text_color(card_picker_title_, lv_color_hex(0xFFFFFF), 0);
+    }
     lv_label_set_text(card_picker_title_, title.c_str());
     lv_obj_clear_flag(card_picker_title_, LV_OBJ_FLAG_HIDDEN);
 
-    const int active_dot = (sel_idx == 0) ? 0 : ((sel_idx == total - 1) ? 2 : 1);
+    const int active_dot = (total > 1) ? ((sel_idx == 0) ? 0 : ((sel_idx == total - 1) ? 2 : 1)) : 0;
     for (int i = 0; i < 3; ++i) {
         if (!card_picker_dots_[i]) continue;
-        if (total > 3) {
+        if (total >= 3) {
             const bool is_act = (i == active_dot);
             lv_obj_set_size(card_picker_dots_[i], is_act ? 6 : 4, is_act ? 6 : 4);
             lv_obj_set_style_bg_color(card_picker_dots_[i],
@@ -689,8 +750,13 @@ bool IdleScreen::SetCardMenuPicker(const std::string& title,
         lv_label_set_long_mode(
             card_picker_labels_[i],
             selected ? LV_LABEL_LONG_SCROLL_CIRCULAR : LV_LABEL_LONG_DOT);
-        lv_obj_set_style_anim_duration(card_picker_labels_[i], selected ? 9000 : 0, 0);
-        lv_label_set_text(card_picker_labels_[i], item.label.c_str());
+        lv_obj_set_style_anim_duration(card_picker_labels_[i], selected ? 5000 : 0, 0);
+        if (selected && item.label.size() < 24) {
+            std::string padded = item.label + "                    ";
+            lv_label_set_text(card_picker_labels_[i], padded.c_str());
+        } else {
+            lv_label_set_text(card_picker_labels_[i], item.label.c_str());
+        }
         lv_obj_clear_flag(card_picker_cards_[i], LV_OBJ_FLAG_HIDDEN);
     }
     return true;
@@ -704,6 +770,12 @@ void IdleScreen::ClearMainMenuPicker() {
         GlobyDisplayLock lock(host_);
         if (menu_panel_ != nullptr) {
             lv_obj_set_style_bg_opa(menu_panel_, LV_OPA_TRANSP, 0);
+        }
+        if (logo_img_ != nullptr) {
+            lv_obj_clear_flag(logo_img_, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (slogan_label_ != nullptr && menu_visible_) {
+            lv_obj_clear_flag(slogan_label_, LV_OBJ_FLAG_HIDDEN);
         }
         if (card_picker_title_) lv_obj_add_flag(card_picker_title_, LV_OBJ_FLAG_HIDDEN);
         for (auto* dot : card_picker_dots_) {
@@ -842,33 +914,34 @@ void IdleScreen::CreateIdleScreenUI() {
     if (host_) {
         host_->GetFonts(&text_font_ptr, &icon_font_ptr, &large_icon_font_ptr);
     }
+    const lv_font_t* text_font = text_font_ptr ? static_cast<const lv_font_t*>(text_font_ptr) : &lv_font_montserrat_14;
     const lv_font_t* icon_font = icon_font_ptr ? static_cast<const lv_font_t*>(icon_font_ptr) : &lv_font_montserrat_14;
 
-    // 1) Top status icons
+    // 1) Top status icons (22px safe inset for 240x296 rounded LCD corners)
     wifi_icon_label_ = lv_label_create(idle_container_);
     lv_obj_set_style_text_font(wifi_icon_label_, icon_font, 0);
     lv_obj_set_style_text_color(wifi_icon_label_, lv_color_hex(0xFFFFFF), 0);
-    lv_obj_align(wifi_icon_label_, LV_ALIGN_TOP_LEFT, 18, 16);
+    lv_obj_align(wifi_icon_label_, LV_ALIGN_TOP_LEFT, 22, 16);
     lv_label_set_text(wifi_icon_label_, MATERIAL_SYMBOLS_WIFI);
 
     battery_icon_label_ = lv_label_create(idle_container_);
     lv_obj_set_style_text_font(battery_icon_label_, icon_font, 0);
     lv_obj_set_style_text_color(battery_icon_label_, lv_color_hex(0xFFFFFF), 0);
-    lv_obj_align(battery_icon_label_, LV_ALIGN_TOP_RIGHT, -18, 16);
+    lv_obj_align(battery_icon_label_, LV_ALIGN_TOP_RIGHT, -22, 16);
     lv_label_set_text(battery_icon_label_, MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_FULL);
 
-    // 2) Brand logo (moved down to leave clean top status area)
+    // 2) Brand logo
     logo_img_ = lv_label_create(idle_container_);
-    lv_obj_set_size(logo_img_, 220, LV_SIZE_CONTENT);
-    lv_obj_align(logo_img_, LV_ALIGN_TOP_MID, 0, 22);
+    lv_obj_set_size(logo_img_, 160, LV_SIZE_CONTENT);
+    lv_obj_align(logo_img_, LV_ALIGN_TOP_MID, 0, 15);
     lv_label_set_text(logo_img_, "GLOBY");
-    lv_obj_set_style_text_font(logo_img_, &lv_font_montserrat_28, 0);
-    lv_obj_set_style_text_letter_space(logo_img_, 1, 0);
+    lv_obj_set_style_text_font(logo_img_, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_letter_space(logo_img_, 3, 0);
     lv_obj_set_style_text_color(logo_img_, lv_color_hex(0xFFFFFF), 0);
     lv_obj_set_style_text_align(logo_img_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_opa(logo_img_, LV_OPA_COVER, 0);
 
-    // 2.1) Slogan under logo
+    // 2.1) Slogan under logo (hidden on Standby, shown on Main Menu)
     slogan_label_ = lv_label_create(idle_container_);
     lv_obj_set_size(slogan_label_, 220, LV_SIZE_CONTENT);
     lv_obj_align(slogan_label_, LV_ALIGN_TOP_MID, 0, slogan_top_y);
@@ -877,129 +950,94 @@ void IdleScreen::CreateIdleScreenUI() {
     lv_obj_set_style_text_color(slogan_label_, lv_color_hex(0xFFF4FA), 0);
     lv_obj_set_style_text_opa(slogan_label_, LV_OPA_COVER, 0);
     lv_obj_set_style_text_align(slogan_label_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_add_flag(slogan_label_, LV_OBJ_FLAG_HIDDEN);
+    (void)clock_center_y;
+    (void)info_row_center_y;
+    (void)greeting_bottom_y;
 
-    // 3) Static flip-look clock row (HH MM SS, no flip animation)
-    clock_row_ = lv_obj_create(idle_container_);
-    lv_obj_set_size(clock_row_, 220, 88);
-    lv_obj_align(clock_row_, LV_ALIGN_CENTER, 0, clock_center_y);
-    lv_obj_set_style_bg_opa(clock_row_, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(clock_row_, 0, 0);
-    lv_obj_set_style_pad_all(clock_row_, 0, 0);
-    lv_obj_set_style_pad_gap(clock_row_, 6, 0);
-    lv_obj_set_flex_flow(clock_row_, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(clock_row_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_clear_flag(clock_row_, LV_OBJ_FLAG_SCROLLABLE);
+    // 3) Day/Night Icon (32x32 centered) + Greeting
+    day_night_icon_img_ = lv_image_create(idle_container_);
+    lv_image_set_src(day_night_icon_img_, &globy::kSunIcon);
+    lv_obj_align(day_night_icon_img_, LV_ALIGN_TOP_MID, 0, 44);
 
-    auto create_flip_card = [&](int w, int h, lv_obj_t** out_label) {
-        lv_obj_t* card = lv_obj_create(clock_row_);
-        lv_obj_set_size(card, w, h);
-        lv_obj_set_style_bg_color(card, lv_color_hex(0xFFFFFF), 0);
-        lv_obj_set_style_bg_opa(card, LV_OPA_90, 0);
-        lv_obj_set_style_radius(card, 14, 0);
-        lv_obj_set_style_border_width(card, 1, 0);
-        lv_obj_set_style_border_color(card, lv_color_hex(0xFFD3E2), 0);
-        lv_obj_set_style_pad_all(card, 0, 0);
-        lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
-
-        lv_obj_t* label = lv_label_create(card);
-        lv_obj_center(label);
-        lv_obj_set_style_text_font(label, &lv_font_montserrat_48, 0);
-        lv_obj_set_style_text_color(label, lv_color_hex(0xF06292), 0);
-        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_style_text_opa(label, LV_OPA_COVER, 0);
-        lv_label_set_text(label, "00");
-        *out_label = label;
-    };
-
-    create_flip_card(66, 84, &hour_label_);
-    create_flip_card(66, 84, &minute_label_);
-    create_flip_card(66, 84, &second_label_);
-
-    time_label_ = minute_label_;
-
-    // 4) Info row container: weekday + date chips.
-    info_row_ = lv_obj_create(idle_container_);
-    lv_obj_set_size(info_row_, 220, 36);
-    lv_obj_align(info_row_, LV_ALIGN_CENTER, 0, info_row_center_y);
-    lv_obj_set_style_bg_opa(info_row_, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(info_row_, 0, 0);
-    lv_obj_set_style_pad_all(info_row_, 0, 0);
-    lv_obj_set_style_pad_gap(info_row_, 8, 0);
-    lv_obj_set_flex_flow(info_row_, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(info_row_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_clear_flag(info_row_, LV_OBJ_FLAG_SCROLLABLE);
-
-    // 4.1) Weekday chip
-    weekday_chip_ = lv_obj_create(info_row_);
-    lv_obj_set_size(weekday_chip_, 120, 32);
-    lv_obj_set_style_bg_color(weekday_chip_, lv_color_hex(0xF06292), 0);
-    lv_obj_set_style_bg_grad_color(weekday_chip_, lv_color_hex(0xF06292), 0);
-    lv_obj_set_style_bg_grad_dir(weekday_chip_, LV_GRAD_DIR_NONE, 0);
-    lv_obj_set_style_bg_opa(weekday_chip_, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(weekday_chip_, 16, 0);
-    lv_obj_set_style_border_width(weekday_chip_, 0, 0);
-    lv_obj_set_style_shadow_width(weekday_chip_, 0, 0);
-    lv_obj_set_style_pad_all(weekday_chip_, 0, 0);
-    lv_obj_clear_flag(weekday_chip_, LV_OBJ_FLAG_SCROLLABLE);
-
-    weekday_label_ = lv_label_create(weekday_chip_);
-    lv_obj_set_width(weekday_label_, 108);
-    lv_label_set_long_mode(weekday_label_, LV_LABEL_LONG_CLIP);
-    lv_obj_center(weekday_label_);
-    lv_obj_set_style_text_color(weekday_label_, lv_color_hex(0xFFFFFF), 0);
-    lv_obj_set_style_text_align(weekday_label_, LV_TEXT_ALIGN_CENTER, 0);
-
-    lv_obj_set_style_text_font(weekday_label_, &lv_font_montserrat_14, 0);
-    lv_label_set_text(weekday_label_, "Thursday");
-
-    // 4.2) Date chip
-    date_chip_ = lv_obj_create(info_row_);
-    lv_obj_set_size(date_chip_, 92, 32);
-    lv_obj_set_style_bg_color(date_chip_, lv_color_hex(0x4FC3F7), 0);
-    lv_obj_set_style_bg_grad_color(date_chip_, lv_color_hex(0x4FC3F7), 0);
-    lv_obj_set_style_bg_grad_dir(date_chip_, LV_GRAD_DIR_NONE, 0);
-    lv_obj_set_style_bg_opa(date_chip_, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(date_chip_, 16, 0);
-    lv_obj_set_style_border_width(date_chip_, 0, 0);
-    lv_obj_set_style_shadow_width(date_chip_, 0, 0);
-    lv_obj_set_style_pad_all(date_chip_, 0, 0);
-    lv_obj_clear_flag(date_chip_, LV_OBJ_FLAG_SCROLLABLE);
-
-    date_label_ = lv_label_create(date_chip_);
-    lv_obj_set_width(date_label_, 84);
-    lv_label_set_long_mode(date_label_, LV_LABEL_LONG_CLIP);
-    lv_obj_center(date_label_);
-    lv_obj_set_style_text_font(date_label_, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(date_label_, lv_color_hex(0xFFFFFF), 0);
-    lv_obj_set_style_text_align(date_label_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_text(date_label_, "12-03-26");
-
-    // 5) Personalized greeting (replace progress bar area)
     greeting_label_ = lv_label_create(idle_container_);
-    lv_obj_set_size(greeting_label_, 220, LV_SIZE_CONTENT);
-    lv_obj_align(greeting_label_, LV_ALIGN_BOTTOM_MID, 0, greeting_bottom_y);
+    lv_obj_set_width(greeting_label_, 200);
+    lv_obj_align(greeting_label_, LV_ALIGN_TOP_MID, 0, 82);
     lv_obj_set_style_text_font(greeting_label_, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_letter_space(greeting_label_, 1, 0);
+    lv_obj_set_style_text_color(greeting_label_, lv_color_hex(0xFFF4FA), 0);
     lv_obj_set_style_text_align(greeting_label_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_long_mode(greeting_label_, LV_LABEL_LONG_SCROLL_CIRCULAR);
-    lv_obj_set_style_anim_duration(greeting_label_, 9000, 0);
-    lv_label_set_recolor(greeting_label_, true);
-    std::string child_name = host_ ? host_->GetSettingsString("wifi", "child_name", "Buddy") : "Buddy";
-    if (child_name.empty()) {
-        child_name = "Buddy";
+    lv_label_set_text(greeting_label_, "Good morning!");
+
+    // 4) Digital Clock (HH:MM, 68px tabular digits, no seconds, no flip cards)
+    time_label_ = lv_label_create(idle_container_);
+    lv_obj_set_width(time_label_, 210);
+    lv_obj_align(time_label_, LV_ALIGN_TOP_MID, 0, 108);
+    lv_obj_set_style_text_font(time_label_, &lv_font_clock_68, 0);
+    lv_obj_set_style_text_color(time_label_, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_text_align(time_label_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(time_label_, "--:--");
+
+    // 5) Date below clock ("Tuesday, 1 Dec")
+    date_label_ = lv_label_create(idle_container_);
+    lv_obj_set_width(date_label_, 200);
+    lv_obj_align(date_label_, LV_ALIGN_TOP_MID, 0, 170);
+    lv_obj_set_style_text_font(date_label_, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(date_label_, lv_color_hex(0xFFF4FA), 0);
+    lv_obj_set_style_text_align(date_label_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(date_label_, "Syncing time...");
+
+    // 6) Smart Companion Card (196 x 64 px, X=22, Y=206, r=18 — safe for 240x296 rounded LCD)
+    std::string raw_name = host_ ? host_->GetSettingsString("wifi", "child_name", "Friend") : "Friend";
+    greeting_name_ = Utf8Truncate(raw_name, 14);
+    if (greeting_name_.empty()) {
+        greeting_name_ = "Friend";
     }
-    if (child_name.size() > 18) {
-        child_name = child_name.substr(0, 18);
-    }
-    greeting_name_ = child_name;
-    for (char& ch : greeting_name_) {
-        ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-    }
-    SelectRandomGreetingTemplate();
-    std::string greeting_text = BuildGreetingText(0);
-    lv_label_set_text(greeting_label_, greeting_text.c_str());
-    bottom_line_text_cache_ = greeting_text;
-    bottom_line_phase_cache_ = 0;
+
+    companion_card_ = lv_obj_create(idle_container_);
+    lv_obj_set_size(companion_card_, 196, 64);
+    lv_obj_set_pos(companion_card_, 22, 206);
+    lv_obj_set_style_bg_color(companion_card_, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_bg_opa(companion_card_, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(companion_card_, 18, 0);
+    lv_obj_set_style_border_width(companion_card_, 0, 0);
+    lv_obj_set_style_shadow_width(companion_card_, 0, 0);
+    lv_obj_set_style_pad_all(companion_card_, 0, 0);
+    lv_obj_clear_flag(companion_card_, LV_OBJ_FLAG_SCROLLABLE);
+
+    companion_mascot_img_ = lv_image_create(companion_card_);
+    lv_image_set_src(companion_mascot_img_, &globy::kCompanionMascot);
+    lv_obj_align(companion_mascot_img_, LV_ALIGN_LEFT_MID, 10, 0);
+
+    companion_icon_lbl_ = lv_label_create(companion_card_);
+    lv_obj_set_style_text_font(companion_icon_lbl_, &font_material_symbols_20_4, 0);
+    lv_obj_set_style_text_color(companion_icon_lbl_, lv_color_hex(0xF06292), 0);
+    lv_obj_align(companion_icon_lbl_, LV_ALIGN_LEFT_MID, 22, 0);
+    lv_obj_add_flag(companion_icon_lbl_, LV_OBJ_FLAG_HIDDEN);
+
+    companion_title_lbl_ = lv_label_create(companion_card_);
+    lv_obj_set_size(companion_title_lbl_, 126, 20);
+    lv_obj_set_pos(companion_title_lbl_, 60, 12);
+    lv_obj_set_style_text_font(companion_title_lbl_, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(companion_title_lbl_, lv_color_hex(0x2C3E50), 0);
+    lv_label_set_long_mode(companion_title_lbl_, LV_LABEL_LONG_DOT);
+    lv_label_set_text(companion_title_lbl_, ("Hello, " + greeting_name_ + "!").c_str());
+
+    companion_sub_lbl_ = lv_label_create(companion_card_);
+    lv_obj_set_size(companion_sub_lbl_, 126, 18);
+    lv_obj_set_pos(companion_sub_lbl_, 60, 35);
+    lv_obj_set_style_text_font(companion_sub_lbl_, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(companion_sub_lbl_, lv_color_hex(0x5A6B7C), 0);
+    lv_label_set_long_mode(companion_sub_lbl_, LV_LABEL_LONG_DOT);
+    lv_label_set_text(companion_sub_lbl_, "Ready to chat");
+
+    clock_row_ = nullptr;
+    hour_label_ = nullptr;
+    minute_label_ = nullptr;
+    second_label_ = nullptr;
+    info_row_ = nullptr;
+    weekday_chip_ = nullptr;
+    weekday_label_ = nullptr;
+    date_chip_ = nullptr;
 
     // 6) Main menu controls directly on idle background (no extra white frame/title).
     menu_panel_ = lv_obj_create(idle_container_);
@@ -1147,9 +1185,9 @@ void IdleScreen::CreateIdleScreenUI() {
         lv_obj_align(row, LV_ALIGN_TOP_LEFT, 13 + col * 74, 106 + grid_row * 78);
         lv_obj_set_style_radius(row, 12, 0);
         lv_obj_set_style_border_width(row, 1, 0);
-        lv_obj_set_style_border_color(row, lv_color_hex(0xD6E4F2), 0);
-        lv_obj_set_style_bg_color(row, lv_color_hex(0xFFFFFF), 0);
-        lv_obj_set_style_bg_grad_color(row, lv_color_hex(0xF7FBFF), 0);
+        lv_obj_set_style_border_color(row, lv_color_hex(0xC2CEDB), 0);
+        lv_obj_set_style_bg_color(row, lv_color_hex(0xE6ECF2), 0);
+        lv_obj_set_style_bg_grad_color(row, lv_color_hex(0xDAE2EA), 0);
         lv_obj_set_style_bg_grad_dir(row, LV_GRAD_DIR_VER, 0);
         lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
         lv_obj_set_style_pad_all(row, 0, 0);
@@ -1233,7 +1271,7 @@ void IdleScreen::UpdateMainMenuStyles() {
         0x1E7BFF, // Online (blue)
         0x8A46E8, // Radio (purple)
         0xE53935, // Alarm (red)
-        0x6B7280  // Setting (gray)
+        0xDB2777  // Setting (magenta rose)
     };
     static const uint32_t kSelectedBg[6] = {
         0xFFE8C2, // AI highlight
@@ -1241,7 +1279,7 @@ void IdleScreen::UpdateMainMenuStyles() {
         0xDFEDFF, // Online highlight
         0xEADFFF, // Radio highlight
         0xFFE1E1, // Alarm highlight
-        0xECEFF4  // Setting highlight
+        0xFCE7F3  // Setting highlight (soft rose)
     };
     static const uint32_t kSelectedBorder[6] = {
         0xF59E0B, // AI
@@ -1249,7 +1287,7 @@ void IdleScreen::UpdateMainMenuStyles() {
         0x1E7BFF, // Online
         0x8A46E8, // Radio
         0xE53935, // Alarm
-        0x6B7280  // Setting
+        0xDB2777  // Setting
     };
     static const uint32_t kSelectedShadow[6] = {
         0xF9CB7A, // AI
@@ -1257,7 +1295,7 @@ void IdleScreen::UpdateMainMenuStyles() {
         0xAFCFFF, // Learn
         0xD4BEFF, // Radio
         0xFFC0C0, // Alarm
-        0xC7CFD9  // Setting
+        0xF9A8D4  // Setting
     };
     static const uint32_t kSelectedTextColors[6] = {
         0x9A5800, // AI
@@ -1265,18 +1303,21 @@ void IdleScreen::UpdateMainMenuStyles() {
         0x165DBF, // Online
         0x6532B3, // Radio
         0xB02D2A, // Alarm
-        0x49515E  // Setting
+        0x9D174D  // Setting
+    };
+    static const char* kBaseLabels[6] = {
+        "AI Talk", "Music", "Online", "Radio", "Clock", "Setting"
     };
     for (int i = 0; i < 6; ++i) {
         if (menu_rows_[i] == nullptr) {
             continue;
         }
         const bool selected = (i == menu_index_);
-        lv_obj_set_style_bg_color(menu_rows_[i], selected ? lv_color_hex(kSelectedBg[i]) : lv_color_hex(0xFFFFFF), 0);
-        lv_obj_set_style_bg_grad_color(menu_rows_[i], selected ? lv_color_hex(kSelectedBg[i]) : lv_color_hex(0xF7FBFF), 0);
+        lv_obj_set_style_bg_color(menu_rows_[i], selected ? lv_color_hex(kSelectedBg[i]) : lv_color_hex(0xE6ECF2), 0);
+        lv_obj_set_style_bg_grad_color(menu_rows_[i], selected ? lv_color_hex(kSelectedBg[i]) : lv_color_hex(0xDAE2EA), 0);
         lv_obj_set_style_bg_opa(menu_rows_[i], LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(menu_rows_[i], selected ? 2 : 1, 0);
-        lv_obj_set_style_border_color(menu_rows_[i], selected ? lv_color_hex(kSelectedBorder[i]) : lv_color_hex(0xD6E4F2), 0);
+        lv_obj_set_style_border_color(menu_rows_[i], selected ? lv_color_hex(kSelectedBorder[i]) : lv_color_hex(0xC2CEDB), 0);
         lv_obj_set_style_outline_width(menu_rows_[i], 0, 0);
         lv_obj_set_style_outline_opa(menu_rows_[i], LV_OPA_TRANSP, 0);
 
@@ -1290,51 +1331,107 @@ void IdleScreen::UpdateMainMenuStyles() {
 
         lv_obj_set_style_text_color(menu_icon_labels_[i], disabled ? lv_color_hex(0xA0A0A0) : lv_color_hex(kIconColors[i]), 0);
         lv_obj_set_style_text_color(menu_text_labels_[i], lv_color_hex(selected ? (disabled ? 0xA0A0A0 : kSelectedTextColors[i]) : (disabled ? 0xA0A0A0 : 0x2C5377)), 0);
+        if (menu_text_labels_[i] != nullptr) {
+            std::string lbl = kBaseLabels[i];
+            if (i == static_cast<int>(MainMenuItem::SdMusic) && IsLuxiaoban154Board()) lbl = "Online";
+            lv_label_set_long_mode(menu_text_labels_[i],
+                selected ? LV_LABEL_LONG_SCROLL_CIRCULAR : LV_LABEL_LONG_DOT);
+            lv_obj_set_style_anim_duration(menu_text_labels_[i], selected ? 4500 : 0, 0);
+            if (selected) {
+                std::string padded = lbl + "            ";
+                lv_label_set_text(menu_text_labels_[i], padded.c_str());
+            } else {
+                lv_label_set_text(menu_text_labels_[i], lbl.c_str());
+            }
+        }
     }
 }
 
 void IdleScreen::ApplyThemeStyles() {
     auto palette = GetThemePalette(current_theme_);
+    const bool is_dark = (current_theme_ == Theme::Dark);
+
+    // Refined Scandinavian luxury ink & translucent card colors
+    uint32_t standby_primary = 0x4A2538;
+    uint32_t standby_secondary = 0x7D4F66;
+    uint32_t sun_color = 0xD97706;
+    uint32_t moon_color = 0x8A3B5E;
+    uint32_t card_tint = 0xFFFFFF;
+    lv_opa_t card_opa = LV_OPA_30;
+
+    if (current_theme_ == Theme::Orange) {
+        standby_primary = 0x432818;
+        standby_secondary = 0x7F5539;
+        sun_color = 0xC2590A;
+        moon_color = 0x6F4228;
+        card_tint = 0xFFF8F0;
+    } else if (current_theme_ == Theme::BluePastel) {
+        standby_primary = 0x1A324D;
+        standby_secondary = 0x486581;
+        sun_color = 0xD97706;
+        moon_color = 0x2B4C7E;
+        card_tint = 0xFFFFFF;
+    } else if (current_theme_ == Theme::Yellow) {
+        standby_primary = 0x3E2F1B;
+        standby_secondary = 0x756043;
+        sun_color = 0xB45309;
+        moon_color = 0x6B4F2B;
+        card_tint = 0xFFFDF5;
+    } else if (is_dark) {
+        standby_primary = 0xF1F5F9;
+        standby_secondary = 0x94A3B8;
+        sun_color = 0xFBBF24;
+        moon_color = 0xFDE68A;
+        card_tint = 0x1E3A5F;
+        card_opa = LV_OPA_60;
+    }
+
     if (idle_container_ != nullptr) {
         lv_obj_set_style_bg_color(idle_container_, lv_color_hex(palette.bg_top), 0);
         lv_obj_set_style_bg_grad_color(idle_container_, lv_color_hex(palette.bg_bottom), 0);
+        lv_obj_set_style_bg_grad_dir(idle_container_, is_dark ? LV_GRAD_DIR_NONE : LV_GRAD_DIR_VER, 0);
+    }
+    if (wifi_icon_label_ != nullptr) {
+        lv_obj_set_style_text_color(wifi_icon_label_, lv_color_hex(standby_secondary), 0);
+    }
+    if (battery_icon_label_ != nullptr) {
+        lv_obj_set_style_text_color(battery_icon_label_, lv_color_hex(standby_secondary), 0);
     }
     if (logo_img_ != nullptr) {
-        lv_obj_set_style_text_color(logo_img_, lv_color_hex(palette.logo), 0);
+        lv_obj_set_style_text_color(logo_img_, lv_color_hex(standby_primary), 0);
     }
     if (slogan_label_ != nullptr) {
-        lv_obj_set_style_text_color(slogan_label_, lv_color_hex(palette.slogan), 0);
+        lv_obj_set_style_text_color(slogan_label_, lv_color_hex(standby_secondary), 0);
     }
-    if (hour_label_ != nullptr) {
-        auto card = lv_obj_get_parent(hour_label_);
-        lv_obj_set_style_bg_color(card, lv_color_hex(palette.card_bg), 0);
-        lv_obj_set_style_border_color(card, lv_color_hex(palette.card_border), 0);
-        lv_obj_set_style_text_color(hour_label_, lv_color_hex(palette.time_text), 0);
-    }
-    if (minute_label_ != nullptr) {
-        auto card = lv_obj_get_parent(minute_label_);
-        lv_obj_set_style_bg_color(card, lv_color_hex(palette.card_bg), 0);
-        lv_obj_set_style_border_color(card, lv_color_hex(palette.card_border), 0);
-        lv_obj_set_style_text_color(minute_label_, lv_color_hex(palette.time_text), 0);
-    }
-    if (second_label_ != nullptr) {
-        auto card = lv_obj_get_parent(second_label_);
-        lv_obj_set_style_bg_color(card, lv_color_hex(palette.card_bg), 0);
-        lv_obj_set_style_border_color(card, lv_color_hex(palette.card_border), 0);
-        lv_obj_set_style_text_color(second_label_, lv_color_hex(palette.time_text), 0);
-    }
-    if (weekday_chip_ != nullptr) {
-        lv_obj_set_style_bg_color(weekday_chip_, lv_color_hex(palette.weekday_chip_bg), 0);
-        lv_obj_set_style_bg_grad_color(weekday_chip_, lv_color_hex(palette.weekday_chip_bg), 0);
-        lv_obj_set_style_bg_grad_dir(weekday_chip_, LV_GRAD_DIR_NONE, 0);
-    }
-    if (date_chip_ != nullptr) {
-        lv_obj_set_style_bg_color(date_chip_, lv_color_hex(palette.date_chip_bg), 0);
-        lv_obj_set_style_bg_grad_color(date_chip_, lv_color_hex(palette.date_chip_bg), 0);
-        lv_obj_set_style_bg_grad_dir(date_chip_, LV_GRAD_DIR_NONE, 0);
+    if (day_night_icon_img_ != nullptr) {
+        const bool is_sun = (last_day_night_slot_ <= 1);
+        lv_obj_set_style_image_recolor(day_night_icon_img_, lv_color_hex(is_sun ? sun_color : moon_color), 0);
+        lv_obj_set_style_image_recolor_opa(day_night_icon_img_, LV_OPA_COVER, 0);
     }
     if (greeting_label_ != nullptr) {
-        lv_obj_set_style_text_color(greeting_label_, lv_color_hex(palette.greeting_text), 0);
+        lv_obj_set_style_text_color(greeting_label_, lv_color_hex(standby_secondary), 0);
+    }
+    if (time_label_ != nullptr) {
+        lv_obj_set_style_text_color(time_label_, lv_color_hex(standby_primary), 0);
+    }
+    if (date_label_ != nullptr) {
+        lv_obj_set_style_text_color(date_label_, lv_color_hex(standby_secondary), 0);
+    }
+    if (companion_card_ != nullptr) {
+        lv_obj_set_style_bg_color(companion_card_, lv_color_hex(card_tint), 0);
+        lv_obj_set_style_bg_opa(companion_card_, card_opa, 0);
+        lv_obj_set_style_border_width(companion_card_, 1, 0);
+        lv_obj_set_style_border_color(companion_card_, lv_color_hex(is_dark ? 0x3B5B84 : 0xFFFFFF), 0);
+        lv_obj_set_style_border_opa(companion_card_, is_dark ? LV_OPA_30 : LV_OPA_40, 0);
+    }
+    if (companion_icon_lbl_ != nullptr) {
+        lv_obj_set_style_text_color(companion_icon_lbl_, lv_color_hex(is_dark ? 0x79D2FF : standby_primary), 0);
+    }
+    if (companion_title_lbl_ != nullptr) {
+        lv_obj_set_style_text_color(companion_title_lbl_, lv_color_hex(standby_primary), 0);
+    }
+    if (companion_sub_lbl_ != nullptr) {
+        lv_obj_set_style_text_color(companion_sub_lbl_, lv_color_hex(standby_secondary), 0);
     }
 }
 
@@ -1360,6 +1457,12 @@ void IdleScreen::DestroyIdleScreenUI() {
         info_row_ = nullptr;
         weekday_chip_ = nullptr;
         date_chip_ = nullptr;
+        day_night_icon_img_ = nullptr;
+        companion_card_ = nullptr;
+        companion_mascot_img_ = nullptr;
+        companion_icon_lbl_ = nullptr;
+        companion_title_lbl_ = nullptr;
+        companion_sub_lbl_ = nullptr;
         menu_panel_ = nullptr;
         menu_stage_ = nullptr;
         menu_title_ = nullptr;
@@ -1380,6 +1483,10 @@ void IdleScreen::DestroyIdleScreenUI() {
         last_weekday_cache_.clear();
         last_wifi_icon_cache_ = nullptr;
         last_bat_icon_cache_ = nullptr;
+        last_day_night_slot_ = -1;
+        last_companion_state_ = -1;
+        last_companion_title_.clear();
+        last_companion_sub_.clear();
         greeting_name_.clear();
         greeting_mode_cache_ = true;
         bottom_line_phase_cache_ = -1;
@@ -1409,124 +1516,132 @@ void IdleScreen::UpdateDisplay() {
         if (menu_idle_secs >= kMainMenuTimeoutSeconds) {
             menu_visible_ = false;
             GlobyDisplayLock lock(host_);
-            if (menu_panel_ != nullptr) {
-                lv_obj_add_flag(menu_panel_, LV_OBJ_FLAG_HIDDEN);
-            }
-            if (clock_row_ != nullptr) {
-                lv_obj_clear_flag(clock_row_, LV_OBJ_FLAG_HIDDEN);
-            }
-            if (info_row_ != nullptr) {
-                lv_obj_clear_flag(info_row_, LV_OBJ_FLAG_HIDDEN);
-            }
-            if (greeting_label_ != nullptr) {
-                lv_obj_clear_flag(greeting_label_, LV_OBJ_FLAG_HIDDEN);
-            }
-            return;
+            if (menu_panel_ != nullptr) lv_obj_add_flag(menu_panel_, LV_OBJ_FLAG_HIDDEN);
+            if (menu_stage_ != nullptr) lv_obj_add_flag(menu_stage_, LV_OBJ_FLAG_HIDDEN);
+            if (menu_hint_label_ != nullptr) lv_obj_add_flag(menu_hint_label_, LV_OBJ_FLAG_HIDDEN);
+            if (slogan_label_ != nullptr) lv_obj_add_flag(slogan_label_, LV_OBJ_FLAG_HIDDEN);
+            if (day_night_icon_img_) lv_obj_clear_flag(day_night_icon_img_, LV_OBJ_FLAG_HIDDEN);
+            if (time_label_) lv_obj_clear_flag(time_label_, LV_OBJ_FLAG_HIDDEN);
+            if (date_label_) lv_obj_clear_flag(date_label_, LV_OBJ_FLAG_HIDDEN);
+            if (companion_card_) lv_obj_clear_flag(companion_card_, LV_OBJ_FLAG_HIDDEN);
+            if (greeting_label_ != nullptr) lv_obj_clear_flag(greeting_label_, LV_OBJ_FLAG_HIDDEN);
         }
     }
 
     GlobyDisplayLock lock(host_);
 
-    // 获取当前时间
     time_t now;
     struct tm timeinfo;
     time(&now);
     localtime_r(&now, &timeinfo);
 
-    // Use static buffers to avoid temporary lifetime issues.
-    static char hh_buf[8];
-    static char mm_buf[8];
-    static char ss_buf[8];
-    static char date_buf[32];
+    const bool time_synced = (timeinfo.tm_year >= 2025 - 1900);
 
-    snprintf(hh_buf, sizeof(hh_buf), "%02d", timeinfo.tm_hour);
-    snprintf(mm_buf, sizeof(mm_buf), "%02d", timeinfo.tm_min);
-    snprintf(ss_buf, sizeof(ss_buf), "%02d", timeinfo.tm_sec);
-
-    if (hour_label_ != nullptr && last_hms_[0] != timeinfo.tm_hour) {
-        lv_label_set_text(hour_label_, hh_buf);
-        last_hms_[0] = timeinfo.tm_hour;
-    }
-    if (minute_label_ != nullptr && last_hms_[1] != timeinfo.tm_min) {
-        lv_label_set_text(minute_label_, mm_buf);
-        last_hms_[1] = timeinfo.tm_min;
-    }
-    if (second_label_ != nullptr && last_hms_[2] != timeinfo.tm_sec) {
-        lv_label_set_text(second_label_, ss_buf);
-        last_hms_[2] = timeinfo.tm_sec;
-    }
-
-    if (greeting_label_ != nullptr && !greeting_name_.empty()) {
-#if CONFIG_USE_ALARM
-        auto* timer = globy::GlobyBridge::GetInstance().GetGeneralTimer();
-        std::vector<std::pair<time_t, std::string>> upcoming_alarms;
-        const bool alarm_line_enabled = !IsLuxiaoban154Board();
-        bool has_alarm = alarm_line_enabled &&
-                         (timer != nullptr) &&
-                         timer->GetUpcomingAlarmsToday(upcoming_alarms, 5);
-        int phase = 0;
-        std::string line_text;
-        if (has_alarm) {
-            // Continuous loop:
-            // Greeting scroll 60s -> blank 5s -> Alarm scroll 60s -> blank 5s
-            constexpr int kGreetingSec = 60;
-            constexpr int kAlarmSec = 60;
-            constexpr int kGapSec = 5;
-            constexpr int kLoopSec = kGreetingSec + kGapSec + kAlarmSec + kGapSec;
-
-            int cycle_slot = static_cast<int>(now % kLoopSec);
-            if (cycle_slot < kGreetingSec) {
-                phase = 0;
-                line_text = BuildGreetingText(timeinfo.tm_sec);
-            } else if (cycle_slot < (kGreetingSec + kGapSec)) {
-                phase = 1;
-                line_text = " ";
-            } else if (cycle_slot < (kGreetingSec + kGapSec + kAlarmSec)) {
-                phase = 2;
-                const int alarm_slot = cycle_slot - (kGreetingSec + kGapSec);
-                const int rotate_every_sec = 12; // 60s window / 5 alarms
-                size_t alarm_index = static_cast<size_t>((alarm_slot / rotate_every_sec) % upcoming_alarms.size());
-                line_text = BuildAlarmText(upcoming_alarms[alarm_index].first, upcoming_alarms[alarm_index].second);
+    // 1) Digital Clock HH:MM (update ONLY when minute changes)
+    if (time_label_ != nullptr) {
+        int cur_h = time_synced ? timeinfo.tm_hour : -2;
+        int cur_m = time_synced ? timeinfo.tm_min : -2;
+        if (last_hms_[0] != cur_h || last_hms_[1] != cur_m) {
+            last_hms_[0] = cur_h;
+            last_hms_[1] = cur_m;
+            char hm_buf[8];
+            if (time_synced) {
+                lv_obj_set_style_text_font(time_label_, &lv_font_clock_68, 0);
+                snprintf(hm_buf, sizeof(hm_buf), "%02d:%02d", timeinfo.tm_hour, timeinfo.tm_min);
             } else {
-                phase = 3;
-                line_text = " ";
+                lv_obj_set_style_text_font(time_label_, &lv_font_montserrat_48, 0);
+                snprintf(hm_buf, sizeof(hm_buf), "--:--");
             }
-        } else {
-            phase = 0;
-            line_text = BuildGreetingText(timeinfo.tm_sec);
+            lv_label_set_text(time_label_, hm_buf);
         }
+    }
 
-        if (phase != bottom_line_phase_cache_ || line_text != bottom_line_text_cache_) {
-            bottom_line_phase_cache_ = phase;
-            bottom_line_text_cache_ = line_text;
-            bool should_scroll = (phase == 0 || phase == 2);
-            lv_label_set_long_mode(greeting_label_, should_scroll ? LV_LABEL_LONG_SCROLL_CIRCULAR : LV_LABEL_LONG_CLIP);
-            lv_label_set_text(greeting_label_, line_text.c_str());
+    // 2) Day/Night Icon & Greeting
+    if (greeting_label_ != nullptr && day_night_icon_img_ != nullptr) {
+        int slot = 0;
+        const int h = time_synced ? timeinfo.tm_hour : 8;
+        if (h >= 5 && h <= 11) slot = 0;
+        else if (h >= 12 && h <= 17) slot = 1;
+        else if (h >= 18 && h <= 21) slot = 2;
+        else slot = 3;
+
+        if (slot != last_day_night_slot_) {
+            last_day_night_slot_ = slot;
+            static constexpr const char* kGreetings[4] = {
+                "Good morning!", "Good afternoon!", "Good evening!", "Good night!"
+            };
+            lv_label_set_text(greeting_label_, kGreetings[slot]);
+            lv_image_set_src(day_night_icon_img_,
+                (slot <= 1) ? &globy::kSunIcon : &globy::kMoonIcon);
+            ApplyThemeStyles();
         }
-#else
-        std::string line_text = BuildGreetingText(timeinfo.tm_sec);
-        if (line_text != bottom_line_text_cache_) {
-            bottom_line_phase_cache_ = 0;
-            bottom_line_text_cache_ = line_text;
-            lv_label_set_long_mode(greeting_label_, LV_LABEL_LONG_SCROLL_CIRCULAR);
-            lv_label_set_text(greeting_label_, line_text.c_str());
+    }
+
+    // 3) Date below clock ("Tuesday, 1 Dec")
+    if (date_label_ != nullptr) {
+        char date_buf[32];
+        if (time_synced) {
+            strftime(date_buf, sizeof(date_buf), "%A, %e %b", &timeinfo);
+        } else {
+            snprintf(date_buf, sizeof(date_buf), "Syncing time...");
+        }
+        if (strcmp(date_buf, last_date_cache_) != 0) {
+            strncpy(last_date_cache_, date_buf, sizeof(last_date_cache_) - 1);
+            last_date_cache_[sizeof(last_date_cache_) - 1] = '\0';
+            lv_label_set_text(date_label_, date_buf);
+        }
+    }
+
+    // 4) Smart Companion Card
+    if (companion_title_lbl_ != nullptr && companion_sub_lbl_ != nullptr) {
+        int comp_state = 0;
+        std::string comp_title = "Hello, " + greeting_name_ + "!";
+        const int wake_cycle = static_cast<int>(now % 60);
+        const bool show_wake_hint = (wake_cycle >= 45);
+        std::string comp_sub = show_wake_hint ? "Say \"Hi Telly\" to wake me          " : "Ready to chat";
+
+        if (host_ && host_->IsOfflineMode()) {
+            comp_state = 1;
+            comp_title = "Wi-Fi offline";
+            comp_sub = "Offline mode";
+        }
+#if CONFIG_USE_ALARM
+        else if (time_synced && !IsLuxiaoban154Board()) {
+            auto* timer = globy::GlobyBridge::GetInstance().GetGeneralTimer();
+            std::vector<std::pair<time_t, std::string>> upcoming_alarms;
+            if (timer != nullptr && timer->GetUpcomingAlarmsToday(upcoming_alarms, 1) && !upcoming_alarms.empty()) {
+                comp_state = 2;
+                struct tm alarm_tm;
+                localtime_r(&upcoming_alarms[0].first, &alarm_tm);
+                char alarm_buf[32];
+                snprintf(alarm_buf, sizeof(alarm_buf), "Next alarm %02d:%02d", alarm_tm.tm_hour, alarm_tm.tm_min);
+                comp_title = alarm_buf;
+                comp_sub = upcoming_alarms[0].second.empty() ? "Alarm scheduled" : upcoming_alarms[0].second;
+            }
         }
 #endif
-    }
 
-    // Update date in DD-MM-YY format (only when changed).
-    strftime(date_buf, sizeof(date_buf), "%d-%m-%y", &timeinfo);
-    if (strcmp(date_buf, last_date_cache_) != 0) {
-        strncpy(last_date_cache_, date_buf, sizeof(last_date_cache_) - 1);
-        last_date_cache_[sizeof(last_date_cache_) - 1] = '\0';
-        lv_label_set_text(date_label_, date_buf);
-    }
-
-    // Update weekday (only when changed).
-    std::string weekday_str = GetWeekDay();
-    if (weekday_str != last_weekday_cache_) {
-        last_weekday_cache_ = weekday_str;
-        lv_label_set_text(weekday_label_, weekday_str.c_str());
+        if (comp_state != last_companion_state_ || comp_title != last_companion_title_ || comp_sub != last_companion_sub_) {
+            last_companion_state_ = comp_state;
+            last_companion_title_ = comp_title;
+            last_companion_sub_ = comp_sub;
+            lv_label_set_text(companion_title_lbl_, comp_title.c_str());
+            const bool scroll_sub = (comp_sub.size() > 18);
+            lv_label_set_long_mode(companion_sub_lbl_, scroll_sub ? LV_LABEL_LONG_SCROLL_CIRCULAR : LV_LABEL_LONG_DOT);
+            lv_obj_set_style_anim_duration(companion_sub_lbl_, scroll_sub ? 7000 : 0, 0);
+            lv_label_set_text(companion_sub_lbl_, comp_sub.c_str());
+            if (comp_state == 0) {
+                if (companion_icon_lbl_) lv_obj_add_flag(companion_icon_lbl_, LV_OBJ_FLAG_HIDDEN);
+                if (companion_mascot_img_) lv_obj_clear_flag(companion_mascot_img_, LV_OBJ_FLAG_HIDDEN);
+            } else {
+                if (companion_mascot_img_) lv_obj_add_flag(companion_mascot_img_, LV_OBJ_FLAG_HIDDEN);
+                if (companion_icon_lbl_) {
+                    lv_label_set_text(companion_icon_lbl_,
+                        comp_state == 1 ? MATERIAL_SYMBOLS_WIFI_OFF : MATERIAL_SYMBOLS_ALARM);
+                    lv_obj_clear_flag(companion_icon_lbl_, LV_OBJ_FLAG_HIDDEN);
+                }
+            }
+        }
     }
 
     if (host_ && wifi_icon_label_ != nullptr) {
@@ -1711,6 +1826,12 @@ IdleScreen::IdleScreen(globy::IGlobyHost* host)
       info_row_(nullptr),
       weekday_chip_(nullptr),
       date_chip_(nullptr),
+      day_night_icon_img_(nullptr),
+      companion_card_(nullptr),
+      companion_mascot_img_(nullptr),
+      companion_icon_lbl_(nullptr),
+      companion_title_lbl_(nullptr),
+      companion_sub_lbl_(nullptr),
       menu_panel_(nullptr),
       menu_stage_(nullptr),
       menu_title_(nullptr),

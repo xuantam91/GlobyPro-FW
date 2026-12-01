@@ -20,6 +20,7 @@ public:
         Orange = 1,
         BluePastel = 2,
         Yellow = 3,
+        Dark = 4,
     };
 
     explicit IdleScreen(globy::IGlobyHost* host);
@@ -137,6 +138,12 @@ private:
     lv_obj_t* info_row_;
     lv_obj_t* weekday_chip_;
     lv_obj_t* date_chip_;
+    lv_obj_t* day_night_icon_img_;
+    lv_obj_t* companion_card_;
+    lv_obj_t* companion_mascot_img_;
+    lv_obj_t* companion_icon_lbl_;
+    lv_obj_t* companion_title_lbl_;
+    lv_obj_t* companion_sub_lbl_;
     lv_obj_t* menu_panel_;
     lv_obj_t* menu_stage_;
     lv_obj_t* menu_title_;
@@ -185,6 +192,10 @@ private:
     std::string last_weekday_cache_;
     const char* last_wifi_icon_cache_ = nullptr;
     const char* last_bat_icon_cache_ = nullptr;
+    int last_day_night_slot_ = -1;
+    int last_companion_state_ = -1;
+    std::string last_companion_title_;
+    std::string last_companion_sub_;
     std::string greeting_name_;
     std::string greeting_template_;
     int greeting_template_index_ = -1;

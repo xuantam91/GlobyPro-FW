@@ -619,6 +619,10 @@ bool GlobyFocus::OnVolumeLongPress(int direction) {
             return true;
         }
     }
+    if ((state_ == State::ModeSelect || state_ == State::AlarmList || state_ == State::DurationSelect) && direction > 0) {
+        CloseOverlay();
+        return true;
+    }
     if (direction < 0) {
         if (state_ == State::DurationSelect || state_ == State::AlarmList) {
             state_ = State::ModeSelect;
@@ -690,6 +694,18 @@ void GlobyFocus::CreateUi() {
     lv_obj_set_style_text_color(mode_title_, lv_color_hex(0xFFFFFF), 0);
     lv_obj_align(mode_title_, LV_ALIGN_TOP_MID, 0, 20);
     lv_label_set_text(mode_title_, "Clock & Focus");
+
+    for (int i = 0; i < 3; ++i) {
+        mode_dots_[i] = lv_obj_create(overlay_);
+        lv_obj_set_size(mode_dots_[i], 4, 4);
+        lv_obj_set_style_radius(mode_dots_[i], LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(mode_dots_[i], LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(mode_dots_[i], 0, 0);
+        lv_obj_set_style_pad_all(mode_dots_[i], 0, 0);
+        lv_obj_clear_flag(mode_dots_[i], LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_align(mode_dots_[i], LV_ALIGN_RIGHT_MID, -8, (i - 1) * 12 + 6);
+        lv_obj_add_flag(mode_dots_[i], LV_OBJ_FLAG_HIDDEN);
+    }
 
     mode_box_ = lv_obj_create(overlay_);
     lv_obj_set_size(mode_box_, w - 32, 196);
@@ -950,6 +966,7 @@ void GlobyFocus::DestroyUi() {
         mode_box_ = nullptr;
         mode_title_ = nullptr;
         for (int i = 0; i < 3; ++i) {
+            mode_dots_[i] = nullptr;
             mode_cards_[i] = nullptr;
             mode_card_icons_[i] = nullptr;
             mode_card_labels_[i] = nullptr;
@@ -995,6 +1012,9 @@ void GlobyFocus::UpdateUi() {
 
     // Hide all view groups first, then reveal active group
     lv_obj_add_flag(mode_title_, LV_OBJ_FLAG_HIDDEN);
+    for (int i = 0; i < 3; ++i) {
+        if (mode_dots_[i]) lv_obj_add_flag(mode_dots_[i], LV_OBJ_FLAG_HIDDEN);
+    }
     lv_obj_add_flag(mode_box_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(alarm_box_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(dur_box_, LV_OBJ_FLAG_HIDDEN);
@@ -1012,6 +1032,15 @@ void GlobyFocus::UpdateUi() {
         lv_obj_set_style_bg_color(overlay_, lv_color_hex(bg_col), 0);
         lv_obj_clear_flag(mode_title_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(mode_box_, LV_OBJ_FLAG_HIDDEN);
+        const int active_dot = (menu_cursor_ == 0) ? 0 : ((menu_cursor_ == 4) ? 2 : 1);
+        const uint32_t dot_accent = (menu_cursor_ == 3) ? kAlarmTheme.accent : (menu_cursor_ == 4 ? 0x94A3B8 : theme.ring_progress);
+        for (int i = 0; i < 3; ++i) {
+            if (!mode_dots_[i]) continue;
+            const bool is_act = (i == active_dot);
+            lv_obj_set_size(mode_dots_[i], is_act ? 6 : 4, is_act ? 6 : 4);
+            lv_obj_set_style_bg_color(mode_dots_[i], lv_color_hex(is_act ? dot_accent : 0x475569), 0);
+            lv_obj_clear_flag(mode_dots_[i], LV_OBJ_FLAG_HIDDEN);
+        }
         int start = std::clamp(menu_cursor_ - 1, 0, 2); // 5 items, 3 visible
         for (int i = 0; i < 3; ++i) {
             int idx = start + i;
@@ -1029,7 +1058,15 @@ void GlobyFocus::UpdateUi() {
             lv_obj_set_style_bg_color(mode_cards_[i], lv_color_hex(sel ? c_sel_bg : c_idle_bg), 0);
             lv_obj_set_style_text_color(mode_card_icons_[i], lv_color_hex(ic_col), 0);
             lv_label_set_text(mode_card_icons_[i], ic_txt);
-            lv_label_set_text(mode_card_labels_[i], lbl_txt);
+            lv_obj_set_width(mode_card_labels_[i], 132);
+            lv_label_set_long_mode(mode_card_labels_[i], sel ? LV_LABEL_LONG_SCROLL_CIRCULAR : LV_LABEL_LONG_DOT);
+            lv_obj_set_style_anim_duration(mode_card_labels_[i], sel ? 5000 : 0, 0);
+            if (sel && std::strlen(lbl_txt) < 24) {
+                std::string padded = std::string(lbl_txt) + "                    ";
+                lv_label_set_text(mode_card_labels_[i], padded.c_str());
+            } else {
+                lv_label_set_text(mode_card_labels_[i], lbl_txt);
+            }
         }
     } else if (state_ == State::AlarmList) {
         lv_obj_set_style_bg_color(overlay_, lv_color_hex(kAlarmTheme.bg), 0);
@@ -1037,6 +1074,15 @@ void GlobyFocus::UpdateUi() {
         lv_obj_set_style_bg_color(header_pill_, lv_color_hex(kAlarmTheme.header_pill), 0);
         lv_label_set_text(header_label_, "Daily Alarm");
         lv_obj_clear_flag(alarm_box_, LV_OBJ_FLAG_HIDDEN);
+        const int total_alarm = kDailyAlarmPresetCount + 1;
+        const int active_dot = (alarm_cursor_ == 0) ? 0 : ((alarm_cursor_ == total_alarm - 1) ? 2 : 1);
+        for (int i = 0; i < 3; ++i) {
+            if (!mode_dots_[i]) continue;
+            const bool is_act = (i == active_dot);
+            lv_obj_set_size(mode_dots_[i], is_act ? 6 : 4, is_act ? 6 : 4);
+            lv_obj_set_style_bg_color(mode_dots_[i], lv_color_hex(is_act ? kAlarmTheme.accent : 0x475569), 0);
+            lv_obj_clear_flag(mode_dots_[i], LV_OBJ_FLAG_HIDDEN);
+        }
 
         int start = std::clamp(alarm_cursor_ - 1, 0, kDailyAlarmPresetCount + 1 - 3); // 7 items, 3 visible
         for (int i = 0; i < 3; ++i) {

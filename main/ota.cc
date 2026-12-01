@@ -58,9 +58,14 @@ Ota::~Ota() {
 
 std::string Ota::GetCheckVersionUrl() {
     Settings settings("wifi", false);
-    std::string url = settings.GetString("ota_url");
-    if (!wifi_config::IsValidOtaUrl(url)) {
-        ESP_LOGW(TAG, "Ignoring invalid saved OTA URL; using the default");
+    std::string url = settings.GetString("ota_url_default");
+    if (url.empty() || !wifi_config::IsValidOtaUrl(url) || url.find("ota.globy.tech") != std::string::npos) {
+        url = settings.GetString("ota_url");
+    }
+    if (!wifi_config::IsValidOtaUrl(url) || url.find("ota.globy.tech") != std::string::npos) {
+        if (!url.empty()) {
+            ESP_LOGW(TAG, "Ignoring invalid/custom primary OTA URL (%s); using default Xiaozhi OTA", url.c_str());
+        }
         url.clear();
     }
     if (url.empty()) {
