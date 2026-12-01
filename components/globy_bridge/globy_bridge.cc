@@ -7,6 +7,8 @@
 #include "esp32_sd_music.h"
 #include "music_visualizer.h"
 #include "qrcode_display.h"
+#include "globy_focus.h"
+#include "globy_learn.h"
 
 #include <algorithm>
 #include <esp_log.h>
@@ -159,13 +161,41 @@ void GlobyBridge::Initialize(IGlobyHost* host) {
     menu_controller_ = std::make_unique<GlobyMenuController>(host_);
     menu_controller_->Initialize();
 
+    // 5. Focus Timer & GLOBY Learn Education
+    GlobyFocus::GetInstance().Initialize(host_, GetGeneralTimer());
+    GlobyLearn::GetInstance().Initialize(host_);
+    GlobyFocus::GetInstance().SetCompletionCallback([](int minutes) {
+        GlobyLearn::GetInstance().ReportFocusCompletedAsync(minutes);
+    });
+
     ESP_LOGI(TAG, "GlobyBridge initialized (host=%p, sdcard=%p)", host_, sdcard_);
 }
 
 void GlobyBridge::OnDeviceStateChanged(int old_state, int new_state) {
+    if (host_ && !host_->IsDeviceIdle() && IsMediaActive()) {
+        StopAllMedia();
+    }
     if (menu_controller_) {
         menu_controller_->OnDeviceStateChanged(old_state, new_state);
     }
+    GlobyLearn::GetInstance().OnDeviceStateChanged(new_state);
+}
+
+void GlobyBridge::OnAiSpeechText(const std::string& text) {
+    GlobyLearn::GetInstance().OnAiSpeechText(text);
+}
+
+void GlobyBridge::OnUserSpeechText(const std::string& text) {
+    GlobyLearn::GetInstance().OnUserSpeechText(text);
+}
+
+bool GlobyBridge::IsLearnOverlayVisible() const {
+    return GlobyLearn::GetInstance().IsOverlayVisible();
+}
+
+bool GlobyBridge::IsFocusRunning() const {
+    auto& focus = GlobyFocus::GetInstance();
+    return focus.IsOverlayVisible() || focus.GetState() == GlobyFocus::State::Running;
 }
 
 void GlobyBridge::OnRegisterMcpTools() {
@@ -265,10 +295,19 @@ bool GlobyBridge::OnPowerClick() {
     auto& qr = qrcode::QRCodeDisplay::GetInstance();
     if (qr.IsDisplayed()) {
         qr.Clear();
+        if (GlobyLearn::GetInstance().IsOverlayVisible()) {
+            return true;
+        }
         if (menu_controller_ && !menu_controller_->IsMainMenuVisible()) {
             menu_controller_->ToggleMainMenu();
         }
         return true;
+    }
+    if (GlobyFocus::GetInstance().IsOverlayVisible()) {
+        return GlobyFocus::GetInstance().OnPowerClick();
+    }
+    if (GlobyLearn::GetInstance().IsOverlayVisible()) {
+        return GlobyLearn::GetInstance().OnPowerClick();
     }
     if (general_timer_ && general_timer_->isRinging()) {
         general_timer_->ClearRinging();
@@ -297,6 +336,12 @@ bool GlobyBridge::OnPowerClick() {
 }
 
 bool GlobyBridge::OnPowerDoubleClick() {
+    if (GlobyFocus::GetInstance().IsOverlayVisible()) {
+        return GlobyFocus::GetInstance().OnPowerDoubleClick();
+    }
+    if (GlobyLearn::GetInstance().IsOverlayVisible()) {
+        return GlobyLearn::GetInstance().OnPowerDoubleClick();
+    }
     if (menu_controller_) {
         return menu_controller_->ToggleMainMenu();
     }
@@ -304,6 +349,12 @@ bool GlobyBridge::OnPowerDoubleClick() {
 }
 
 bool GlobyBridge::OnVolumeClick(int direction) {
+    if (GlobyFocus::GetInstance().IsOverlayVisible()) {
+        return GlobyFocus::GetInstance().OnVolumeClick(direction);
+    }
+    if (GlobyLearn::GetInstance().IsOverlayVisible()) {
+        return GlobyLearn::GetInstance().OnVolumeClick(direction);
+    }
     if (menu_controller_ && menu_controller_->IsMainMenuVisible()) {
         return menu_controller_->MoveMainMenu(direction > 0 ? -1 : 1);
     }
@@ -363,6 +414,12 @@ bool GlobyBridge::OnVolumeClick(int direction) {
 }
 
 bool GlobyBridge::OnVolumeLongPress(int direction) {
+    if (GlobyFocus::GetInstance().IsOverlayVisible()) {
+        return GlobyFocus::GetInstance().OnVolumeLongPress(direction);
+    }
+    if (GlobyLearn::GetInstance().IsOverlayVisible()) {
+        return GlobyLearn::GetInstance().OnVolumeLongPress(direction);
+    }
     if (menu_controller_ && menu_controller_->IsMainMenuVisible()) {
         return menu_controller_->MoveMainMenu(direction > 0 ? -1 : 1);
     }

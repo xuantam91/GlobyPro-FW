@@ -473,6 +473,14 @@ void WifiConfigurationAp::StartWebServer()
             httpd_resp_set_type(req, "application/json");
             httpd_resp_set_hdr(req, "Connection", "close");
             httpd_resp_send(req, "{\"success\":true}", HTTPD_RESP_USE_STRLEN);
+
+            // Auto-reboot after saving new Wi-Fi so device boots into the new network
+            xTaskCreate([](void *) {
+                vTaskDelay(pdMS_TO_TICKS(2500));
+                ESP_LOGI(TAG, "Wi-Fi saved, rebooting to connect...");
+                esp_restart();
+                vTaskDelete(NULL);
+            }, "wifi_save_reboot", 2048, NULL, 5, NULL);
             return ESP_OK;
         },
         .user_ctx = this
@@ -513,10 +521,8 @@ void WifiConfigurationAp::StartWebServer()
                 vTaskDelay(pdMS_TO_TICKS(200));
                 
                 auto* self = static_cast<WifiConfigurationAp*>(ctx);
-                // 通知回调退出配网模式
-                if (self->on_exit_requested_) {
-                    self->on_exit_requested_();
-                }
+                (void)self;
+                esp_restart();
                 vTaskDelete(NULL);
             }, "exit_config_task", 4096, this_, 5, NULL);
             

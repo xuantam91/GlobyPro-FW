@@ -33,12 +33,15 @@ public:
 private:
     enum class MenuPickerContext {
         None,
+        MusicRoot,
         SdDirectory,
         SdTrack,
         OnlinePlaylist,
         RadioStation,
+        ClockAction,
         AlarmList,
         AlarmAction,
+        AiTalkAction,
         LearnPlayAction,
         SettingAction,
         SoundScreenAction,
@@ -73,11 +76,14 @@ private:
     bool MoveMenuPicker(int delta);
     bool ConfirmMenuPickerSelection();
 
+    bool OpenMusicRootPicker();
     bool OpenSdDirectoryPicker();
     bool OpenSdTrackPicker(const std::string& dir_name);
     bool OpenOnlinePlaylistPicker();
     bool OpenRadioStationPicker();
+    bool OpenAiTalkPicker();
     bool OpenLearnPlayPicker();
+    bool OpenClockPicker();
     bool OpenAlarmListPicker();
     bool OpenAlarmDetailPicker(int entry_index);
     bool OpenSettingActionPicker();

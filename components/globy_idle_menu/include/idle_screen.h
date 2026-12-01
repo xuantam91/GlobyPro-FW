@@ -50,6 +50,26 @@ public:
         Setting = 5,
     };
 
+    struct CardMenuItem {
+        std::string label;
+        const char* icon = nullptr;
+        bool is_back = false;
+        bool has_custom_colors = false;
+        uint32_t bg = 0;
+        uint32_t sel_bg = 0;
+        uint32_t border = 0;
+        uint32_t sel_border = 0;
+        uint32_t accent = 0;
+    };
+    struct CardMenuTheme {
+        uint32_t bg = 0x101D32;
+        uint32_t card_bg = 0x1A2D4D;
+        uint32_t card_sel_bg = 0x234B82;
+        uint32_t card_border = 0x2E4A75;
+        uint32_t card_sel_border = 0x60A5FA;
+        uint32_t accent = 0x60A5FA;
+    };
+
     bool ToggleMainMenu();
     bool IsMainMenuVisible() const { return menu_visible_; }
     bool MoveMainMenu(int delta);
@@ -57,6 +77,10 @@ public:
     bool SelectMainMenuItem();
     void SetMainMenuSelectCallback(std::function<void(MainMenuItem)> cb);
     bool SetMainMenuPicker(const std::string& title, const std::string& value);
+    bool SetCardMenuPicker(const std::string& title,
+                           const std::vector<CardMenuItem>& items,
+                           int selected_index,
+                           const CardMenuTheme& theme);
     void ClearMainMenuPicker();
     bool IsMainMenuPickerActive() const { return picker_visible_; }
     void HideIdleScreen();
@@ -122,6 +146,12 @@ private:
     std::array<lv_obj_t*, 6> menu_rows_;
     std::array<lv_obj_t*, 6> menu_icon_labels_;
     std::array<lv_obj_t*, 6> menu_text_labels_;
+    lv_obj_t* card_picker_title_ = nullptr;
+    lv_obj_t* card_picker_box_ = nullptr;
+    std::array<lv_obj_t*, 3> card_picker_dots_{};
+    std::array<lv_obj_t*, 3> card_picker_cards_{};
+    std::array<lv_obj_t*, 3> card_picker_icons_{};
+    std::array<lv_obj_t*, 3> card_picker_labels_{};
 #else
     void* idle_container_;
     void* background_img_;
@@ -151,6 +181,10 @@ private:
     std::array<void*, 6> menu_text_labels_;
 #endif
     std::array<int, 3> last_hms_;
+    char last_date_cache_[16] = {};
+    std::string last_weekday_cache_;
+    const char* last_wifi_icon_cache_ = nullptr;
+    const char* last_bat_icon_cache_ = nullptr;
     std::string greeting_name_;
     std::string greeting_template_;
     int greeting_template_index_ = -1;

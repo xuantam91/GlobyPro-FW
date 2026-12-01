@@ -723,6 +723,9 @@ void GeneralTimer::TimerEventProcess(){
                     const time_t jumps = overdue / step + 1;
                     it->trigger_time += jumps * step;
                 }
+#if CONFIG_ALARM_USE_SD_CARD
+                TimerUpdateCsvTimer();
+#endif
                 ++it;
             }else{
                 if(it->type == E_PET_TIMER_FUNCTION){

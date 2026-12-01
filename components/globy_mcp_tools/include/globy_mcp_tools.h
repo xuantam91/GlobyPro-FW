@@ -14,6 +14,8 @@ private:
     static void RegisterMusicTools(IGlobyHost* host);
     static void RegisterRadioTools(IGlobyHost* host);
     static void RegisterSdMusicTools(IGlobyHost* host);
+    static void RegisterFocusTools(IGlobyHost* host);
+    static void RegisterLearnTools(IGlobyHost* host);
 };
 
 } // namespace globy

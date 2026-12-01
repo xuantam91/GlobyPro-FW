@@ -15,12 +15,19 @@
 #include <esp_heap_caps.h>
 #include <esp_lvgl_port.h>
 #include <qrcode.h>
+#include <algorithm>
 #include <cstring>
 
 static const char* TAG = "QRCodeDisplay";
 
 #if LV_FONT_MONTSERRAT_28
 LV_FONT_DECLARE(lv_font_montserrat_28);
+#endif
+#if LV_FONT_MONTSERRAT_20
+LV_FONT_DECLARE(lv_font_montserrat_20);
+#endif
+#if LV_FONT_MONTSERRAT_14
+LV_FONT_DECLARE(lv_font_montserrat_14);
 #endif
 
 namespace qrcode {
@@ -116,6 +123,11 @@ bool QRCodeDisplay::Show(const std::string& url, const std::string& display_text
     return render_ok;
 }
 
+bool QRCodeDisplay::ShowWifiSetup(const std::string& ssid) {
+    if (ssid.empty()) return false;
+    return Show("WIFI:S:" + ssid + ";;", ssid);
+}
+
 // ===================================================================
 // Clear — remove canvas from screen
 // ===================================================================
@@ -145,6 +157,9 @@ void QRCodeDisplay::RenderColor(const uint8_t* qrcode,
     if (!qrcode) return;
 
     bool is_activation = (current_url_ == "https://app.globy.tech");
+    bool is_wifi_setup = (current_url_.rfind("WIFI:", 0) == 0);
+    bool is_ai_agent = (current_url_.find("/role?") != std::string::npos);
+    bool is_learn_pair = (text && std::string(text).find("learn.globy.tech") != std::string::npos);
     int canvas_w = screen_w;
     int canvas_h = is_activation ? (screen_h - 26) : screen_h;
 
@@ -158,46 +173,45 @@ void QRCodeDisplay::RenderColor(const uint8_t* qrcode,
     }
     canvas_buffer_ = buf;
 
-    // Create LVGL canvas
+    // Create LVGL canvas (unified dark premium theme for all QR screens)
     auto* canvas = lv_canvas_create(lv_scr_act());
     lv_canvas_set_buffer(canvas, buf, canvas_w, canvas_h, LV_COLOR_FORMAT_RGB565);
     lv_obj_set_pos(canvas, 0, is_activation ? 26 : 0);
     lv_obj_set_size(canvas, canvas_w, canvas_h);
-    lv_canvas_fill_bg(canvas, lv_color_make(0xFF, 0xFF, 0xFF), LV_OPA_COVER);
+    lv_canvas_fill_bg(canvas, lv_color_make(0x0F, 0x17, 0x2A), LV_OPA_COVER);
     lv_obj_move_foreground(canvas);
     canvas_obj_ = canvas;
 
-    // Draw QR modules
-    int qr_size    = esp_qrcode_get_size(qrcode);
-    const int side_safe_pad = 20;
-    int top_caption_h = 42;
-    // Rounded-corner LCDs (e.g. jiuchuan-s3) clip bottom text if too close
-    // to the edge, so reserve a larger caption area.
-    int bottom_caption_h = 54;
-    if (is_activation) {
-        top_caption_h = 44;
-        bottom_caption_h = 44;
-    }
-    int avail_h = canvas_h - top_caption_h - bottom_caption_h;
-    if (avail_h < 80) {
-        avail_h = canvas_h;
-    }
-    int avail_w = canvas_w - side_safe_pad * 2;
-    if (avail_w < 80) {
-        avail_w = canvas_w;
-    }
-    int max_side = ((avail_w < avail_h) ? avail_w : avail_h) * 86 / 100;
-    int pixel_size = max_side / qr_size;
-    if (is_activation) {
-        pixel_size = 5;
-    }
+    // Draw QR modules inside a centered white rounded card
+    int qr_size = esp_qrcode_get_size(qrcode);
+    int card_box = std::min(canvas_w - 64, canvas_h - 140);
+    if (card_box < 110) card_box = 110;
+    int pixel_size = (card_box - 24) / qr_size;
+    if (pixel_size > 5) pixel_size = 5;
     if (pixel_size < 2) pixel_size = 2;
 
-    int qr_pos_x = (canvas_w - qr_size * pixel_size) / 2;
-    int qr_pos_y = top_caption_h + (avail_h - qr_size * pixel_size) / 2;
+    int qr_px = qr_size * pixel_size;
+    int qr_pos_x = (canvas_w - qr_px) / 2;
+    int qr_pos_y = (is_activation ? 46 : 52) + ((card_box - qr_px) / 2);
 
     lv_layer_t layer;
     lv_canvas_init_layer(canvas, &layer);
+
+    {
+        const int pad = 12;
+        lv_draw_rect_dsc_t card_dsc;
+        lv_draw_rect_dsc_init(&card_dsc);
+        card_dsc.bg_color = lv_color_make(0xFF, 0xFF, 0xFF);
+        card_dsc.bg_opa = LV_OPA_COVER;
+        card_dsc.radius = 16;
+        lv_area_t card_area = {
+            .x1 = (int32_t)(qr_pos_x - pad),
+            .y1 = (int32_t)(qr_pos_y - pad),
+            .x2 = (int32_t)(qr_pos_x + qr_px + pad - 1),
+            .y2 = (int32_t)(qr_pos_y + qr_px + pad - 1),
+        };
+        lv_draw_rect(&layer, &card_dsc, &card_area);
+    }
 
     lv_draw_rect_dsc_t rect_dsc;
     lv_draw_rect_dsc_init(&rect_dsc);
@@ -220,78 +234,109 @@ void QRCodeDisplay::RenderColor(const uint8_t* qrcode,
 
     lv_canvas_finish_layer(canvas, &layer);
 
-    // Draw caption labels as child objects for better text rendering.
-    if (text && text[0]) {
-        if (current_url_ == "https://app.globy.tech") {
-            std::string link_text = "app.globy.tech";
+    // Unified header pill + accent title + clean 2-line footer
+    const char* pill_title = "Device QR";
+    uint32_t accent_hex = 0x38BDF8;
+    std::string main_line;
+    std::string sub_line;
+    bool large_main = false;
 
-            // Extract exactly 6 digits from text
-            std::string code_digits;
+    if (is_wifi_setup) {
+        pill_title = "Wi-Fi Setup";
+        accent_hex = 0x38BDF8;
+        main_line = (text && text[0]) ? text : "";
+        sub_line = "1. Scan QR to join Wi-Fi\n2. Open 192.168.4.1";
+    } else if (is_activation) {
+        pill_title = "Activate";
+        accent_hex = 0xFBBF24;
+        if (text && text[0]) {
             for (int i = 0; text[i]; i++) {
-                if (text[i] >= '0' && text[i] <= '9') {
-                    code_digits += text[i];
-                }
+                if (text[i] >= '0' && text[i] <= '9') main_line += text[i];
             }
-            if (code_digits.length() > 6) {
-                code_digits = code_digits.substr(code_digits.length() - 6);
-            }
-            if (code_digits.empty()) {
-                code_digits = "------";
-            }
-
-            // 1. Top line: 6-digit activation code (Montserrat 28)
-            auto* code_label = lv_label_create(canvas);
-            lv_obj_set_width(code_label, canvas_w - 20);
-            lv_obj_align(code_label, LV_ALIGN_TOP_MID, 0, 12);
-#if LV_FONT_MONTSERRAT_28
-            lv_obj_set_style_text_font(code_label, &::lv_font_montserrat_28, 0);
-#else
-            lv_obj_set_style_text_font(code_label, LV_FONT_DEFAULT, 0);
-#endif
-            lv_obj_set_style_text_color(code_label, lv_color_hex(0x2E6FB0), 0); // Blue color
-            lv_obj_set_style_text_align(code_label, LV_TEXT_ALIGN_CENTER, 0);
-            lv_label_set_text(code_label, code_digits.c_str());
-
-            // 2. Bottom line: link web app.globy.tech
-            auto* link_label = lv_label_create(canvas);
-            lv_obj_set_width(link_label, canvas_w - 20);
-            lv_obj_align(link_label, LV_ALIGN_BOTTOM_MID, 0, -24);
-            lv_obj_set_style_text_font(link_label, LV_FONT_DEFAULT, 0);
-            lv_obj_set_style_text_color(link_label, lv_color_hex(0x555555), 0); // Subtle grey
-            lv_obj_set_style_text_align(link_label, LV_TEXT_ALIGN_CENTER, 0);
-            lv_label_set_text(link_label, link_text.c_str());
-        } else {
-            std::string all(text);
-            std::string top_line = all;
-            std::string bottom_line;
-            auto split_pos = all.find('\n');
-            if (split_pos != std::string::npos) {
-                top_line = all.substr(0, split_pos);
-                bottom_line = all.substr(split_pos + 1);
-            }
-
-            auto* top_label = lv_label_create(canvas);
-            lv_obj_set_width(top_label, canvas_w - 44);
-            lv_obj_align(top_label, LV_ALIGN_TOP_MID, 0, 18);
-            lv_obj_set_style_text_font(top_label, LV_FONT_DEFAULT, 0);
-            lv_obj_set_style_text_color(top_label, lv_color_hex(0x2E6FB0), 0);
-            lv_obj_set_style_text_align(top_label, LV_TEXT_ALIGN_CENTER, 0);
-            lv_label_set_long_mode(top_label, LV_LABEL_LONG_WRAP);
-            lv_label_set_text(top_label, top_line.c_str());
-
-            if (!bottom_line.empty()) {
-                auto* bottom_label = lv_label_create(canvas);
-                lv_obj_set_width(bottom_label, canvas_w - 44);
-                lv_obj_align(bottom_label, LV_ALIGN_BOTTOM_MID, 0, -32);
-                lv_obj_set_style_text_font(bottom_label, LV_FONT_DEFAULT, 0);
-                lv_obj_set_style_text_color(bottom_label, lv_color_hex(0x8A4B12), 0);
-                lv_obj_set_style_text_align(bottom_label, LV_TEXT_ALIGN_CENTER, 0);
-                lv_obj_set_style_anim_duration(bottom_label, 14000, 0);
-                lv_obj_set_height(bottom_label, lv_font_get_line_height(LV_FONT_DEFAULT) + 6);
-                lv_label_set_long_mode(bottom_label, LV_LABEL_LONG_SCROLL_CIRCULAR);
-                lv_label_set_text(bottom_label, bottom_line.c_str());
-            }
+            if (main_line.length() > 6) main_line = main_line.substr(main_line.length() - 6);
         }
+        if (main_line.empty()) main_line = "------";
+        sub_line = "app.globy.tech";
+        large_main = true;
+    } else if (is_ai_agent) {
+        pill_title = "AI Agent";
+        accent_hex = 0xA78BFA;
+        main_line = "Scan to Setup AI";
+        sub_line = "Reboot speaker to apply";
+    } else if (is_learn_pair) {
+        pill_title = "GLOBY Learn";
+        accent_hex = 0x34D399;
+        main_line = "Scan to Link";
+        sub_line = "learn.globy.tech";
+    } else if (text && text[0]) {
+        std::string all(text);
+        auto split_pos = all.find('\n');
+        if (split_pos != std::string::npos) {
+            main_line = all.substr(0, split_pos);
+            sub_line = all.substr(split_pos + 1);
+        } else {
+            main_line = all;
+            sub_line = "Scan with phone camera";
+        }
+    }
+
+    auto* pill = lv_obj_create(canvas);
+    lv_obj_set_size(pill, 136, 26);
+    lv_obj_align(pill, LV_ALIGN_TOP_MID, 0, is_activation ? 10 : 14);
+    lv_obj_set_style_bg_color(pill, lv_color_hex(0x1E293B), 0);
+    lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(pill, 1, 0);
+    lv_obj_set_style_border_color(pill, lv_color_hex(accent_hex), 0);
+    lv_obj_set_style_radius(pill, 13, 0);
+    lv_obj_set_style_pad_all(pill, 0, 0);
+    lv_obj_clear_flag(pill, LV_OBJ_FLAG_SCROLLABLE);
+
+    auto* pill_lbl = lv_label_create(pill);
+#if LV_FONT_MONTSERRAT_14
+    lv_obj_set_style_text_font(pill_lbl, &::lv_font_montserrat_14, 0);
+#else
+    lv_obj_set_style_text_font(pill_lbl, LV_FONT_DEFAULT, 0);
+#endif
+    lv_obj_set_style_text_color(pill_lbl, lv_color_hex(0xFFFFFF), 0);
+    lv_label_set_text(pill_lbl, pill_title);
+    lv_obj_center(pill_lbl);
+
+    const int info_y = qr_pos_y + qr_px + 20;
+    if (!main_line.empty()) {
+        auto* main_lbl = lv_label_create(canvas);
+        lv_obj_set_width(main_lbl, canvas_w - 28);
+        lv_obj_align(main_lbl, LV_ALIGN_TOP_MID, 0, info_y);
+        if (large_main) {
+#if LV_FONT_MONTSERRAT_28
+            lv_obj_set_style_text_font(main_lbl, &::lv_font_montserrat_28, 0);
+#else
+            lv_obj_set_style_text_font(main_lbl, LV_FONT_DEFAULT, 0);
+#endif
+        } else {
+#if LV_FONT_MONTSERRAT_20
+            lv_obj_set_style_text_font(main_lbl, &::lv_font_montserrat_20, 0);
+#else
+            lv_obj_set_style_text_font(main_lbl, LV_FONT_DEFAULT, 0);
+#endif
+        }
+        lv_obj_set_style_text_color(main_lbl, lv_color_hex(accent_hex), 0);
+        lv_obj_set_style_text_align(main_lbl, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_text(main_lbl, main_line.c_str());
+    }
+
+    if (!sub_line.empty()) {
+        auto* sub_lbl = lv_label_create(canvas);
+        lv_obj_set_width(sub_lbl, canvas_w - 36);
+        lv_obj_align(sub_lbl, LV_ALIGN_TOP_MID, 0, info_y + (large_main ? 34 : 26));
+#if LV_FONT_MONTSERRAT_14
+        lv_obj_set_style_text_font(sub_lbl, &::lv_font_montserrat_14, 0);
+#else
+        lv_obj_set_style_text_font(sub_lbl, LV_FONT_DEFAULT, 0);
+#endif
+        lv_obj_set_style_text_color(sub_lbl, lv_color_hex(0x94A3B8), 0);
+        lv_obj_set_style_text_align(sub_lbl, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_line_space(sub_lbl, 3, 0);
+        lv_label_set_text(sub_lbl, sub_line.c_str());
     }
 
     displayed_ = true;

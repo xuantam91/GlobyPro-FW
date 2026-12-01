@@ -164,6 +164,8 @@ private:
     std::atomic<bool> cmd_long_pressed_{false};
     std::atomic<int64_t> wifi_press_down_us_{0};
     std::atomic<int64_t> cmd_press_down_us_{0};
+    std::atomic<bool> wifi_is_down_{false};
+    std::atomic<bool> cmd_is_down_{false};
 
     // 音量映射函数：将内部音量(0-80)映射为显示音量(0-100%)
     int MapVolumeForDisplay(int internal_volume) {
@@ -415,8 +417,10 @@ private:
         wifi_button.OnPressDown([this]() {
             wifi_press_down_us_.store(esp_timer_get_time());
             wifi_long_pressed_.store(false);
+            wifi_is_down_.store(true);
         });
         wifi_button.OnPressUp([this]() {
+            wifi_is_down_.store(false);
             StopContinuousVolumeAdjust();
             if (wifi_long_pressed_.exchange(false)) return;
             auto& app = Application::GetInstance();
@@ -437,6 +441,7 @@ private:
             auto& app = Application::GetInstance();
             app.Schedule([this]() {
                 power_save_timer_->WakeUp();
+                if (!wifi_is_down_.load()) return;
                 if (globy::GlobyBridge::GetInstance().IsMediaActive()) {
                     StartContinuousVolumeAdjust(+1);
                 } else {
@@ -448,8 +453,10 @@ private:
         cmd_button.OnPressDown([this]() {
             cmd_press_down_us_.store(esp_timer_get_time());
             cmd_long_pressed_.store(false);
+            cmd_is_down_.store(true);
         });
         cmd_button.OnPressUp([this]() {
+            cmd_is_down_.store(false);
             StopContinuousVolumeAdjust();
             if (cmd_long_pressed_.exchange(false)) return;
             auto& app = Application::GetInstance();
@@ -470,6 +477,7 @@ private:
             auto& app = Application::GetInstance();
             app.Schedule([this]() {
                 power_save_timer_->WakeUp();
+                if (!cmd_is_down_.load()) return;
                 if (globy::GlobyBridge::GetInstance().IsMediaActive()) {
                     StartContinuousVolumeAdjust(-1);
                 } else {
@@ -726,7 +734,10 @@ public:
         charging = power_manager_->IsCharging();
         discharging = power_manager_->IsDischarging();
         if (discharging != last_discharging) {
-            power_save_timer_->SetEnabled(discharging);
+            Settings pwr_s("power", false);
+            Settings wifi_s("wifi", false);
+            bool save_en = pwr_s.GetBool("save_en", wifi_s.GetBool("sleep_mode", true));
+            power_save_timer_->SetEnabled(discharging && save_en);
             last_discharging = discharging;
         }
         level = power_manager_->GetBatteryLevel();
@@ -738,6 +749,68 @@ public:
             power_save_timer_->WakeUp();
         }
         WifiBoard::SetPowerSaveLevel(level);
+    }
+
+    virtual StartupAction PromptStartupAction() override {
+        auto display = GetDisplay();
+        if (display) {
+            display->SetStatus("Booting...");
+            display->SetChatMessage("system", "Vol- : Cai dat Wi-Fi  |  Vol+ : Che do Offline");
+        }
+
+        // Wait up to 3.5 seconds for Vol+ (Offline) or Vol- (Wi-Fi Config)
+        int triggered_mode = 0; // 0 = none, 1 = offline (Vol+), 2 = wifi config (Vol-)
+        for (int i = 0; i < 35; ++i) {
+            if (GpioManager::GetLevel(WIFI_BUTTON_GPIO) == 0) { // Vol+
+                triggered_mode = 1;
+                break;
+            }
+            if (GpioManager::GetLevel(CMD_BUTTON_GPIO) == 0) { // Vol-
+                triggered_mode = 2;
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+
+        if (triggered_mode == 0) {
+            if (display) {
+                display->SetChatMessage("system", "");
+            }
+            return StartupAction::kNormal;
+        }
+
+        if (triggered_mode == 2) {
+            while (GpioManager::GetLevel(CMD_BUTTON_GPIO) == 0) {
+                vTaskDelay(pdMS_TO_TICKS(10));
+            }
+            if (display) {
+                display->SetChatMessage("system", "");
+            }
+            force_wifi_config_ = true;
+            return StartupAction::kWifiConfig;
+        }
+
+        // Vol+ pressed -> confirm Offline Mode
+        if (display) {
+            display->SetStatus("Offline?");
+            display->SetChatMessage("system", "Su dung che do Offline?\nVol+: CO    Vol-: KHONG");
+        }
+        while (GpioManager::GetLevel(WIFI_BUTTON_GPIO) == 0) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+        while (true) {
+            if (GpioManager::GetLevel(WIFI_BUTTON_GPIO) == 0) {
+                while (GpioManager::GetLevel(WIFI_BUTTON_GPIO) == 0) vTaskDelay(pdMS_TO_TICKS(10));
+                if (display) display->SetChatMessage("system", "");
+                return StartupAction::kOffline;
+            }
+            if (GpioManager::GetLevel(CMD_BUTTON_GPIO) == 0) {
+                while (GpioManager::GetLevel(CMD_BUTTON_GPIO) == 0) vTaskDelay(pdMS_TO_TICKS(10));
+                if (display) display->SetChatMessage("system", "");
+                return StartupAction::kNormal;
+            }
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
     }
 
     virtual bool RequestShutdown() override {

@@ -162,12 +162,15 @@ public:
 
     int GetVolume() const override {
         auto* codec = Board::GetInstance().GetAudioCodec();
-        return codec ? codec->output_volume() : 70;
+        int raw = codec ? codec->output_volume() : 56;
+        return std::clamp((raw * 100 + 40) / 80, 0, 100);
     }
 
     void SetVolume(int volume) override {
         auto* codec = Board::GetInstance().GetAudioCodec();
-        if (codec) codec->SetOutputVolume(volume);
+        int clamped = std::clamp(volume, 0, 100);
+        int internal = (clamped * 80 + 50) / 100;
+        if (codec) codec->SetOutputVolume(internal);
     }
 
     int GetBrightness() const override {
@@ -258,9 +261,17 @@ public:
         }
     }
 
+    void StopAiSession() override {
+        Application::GetInstance().StopAiSession();
+    }
+
     void PlayBuiltinSound(const std::string& ogg_name) override {
         if (ogg_name == "alarm") {
             Application::GetInstance().PlaySound(Lang::Sounds::OGG_EXCLAMATION);
+        } else if (ogg_name == "success") {
+            Application::GetInstance().PlaySound(Lang::Sounds::OGG_SUCCESS);
+        } else if (ogg_name == "welcome") {
+            Application::GetInstance().PlaySound(Lang::Sounds::OGG_WELCOME);
         } else {
             Application::GetInstance().PlaySound(Lang::Sounds::OGG_POPUP);
         }
@@ -385,6 +396,7 @@ public:
 
     void OnAlarmTriggered() override {
         Schedule([this]() {
+            StopAllExternalMedia();
             PlayBuiltinSound("alarm");
             Alert("Alarm", "Time's up!", "alarm");
         });

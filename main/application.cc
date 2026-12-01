@@ -130,6 +130,18 @@ void Application::Initialize() {
     // easy to see and hard to connect to a tool list.
     mcp_server.LogToolInventory();
 
+    auto startup_action = board.PromptStartupAction();
+    if (startup_action == StartupAction::kOffline) {
+        offline_mode_ = true;
+        display->SetStatus("Offline Mode");
+        display->SetChatMessage("system", "");
+        display->UpdateStatusBar(true);
+        SetDeviceState(kDeviceStateIdle);
+        audio_service_.PlaySound(Lang::Sounds::OGG_SUCCESS);
+        return;
+    }
+    offline_mode_ = false;
+
     // Set network event callback for UI updates and network state handling
     board.SetNetworkEventCallback([this](NetworkEvent event, const std::string& data) {
         auto display = Board::GetInstance().GetDisplay();
@@ -718,7 +730,10 @@ void Application::InitializeProtocol() {
                     Schedule([display, message = std::string(text->valuestring),
                               glyphs = std::move(glyphs), bpp]() {
                         display->AddTextGlyphs(glyphs, bpp);
-                        display->SetChatMessage("assistant", message.c_str());
+                        if (!globy::GlobyBridge::GetInstance().IsLearnOverlayVisible()) {
+                            display->SetChatMessage("assistant", message.c_str());
+                        }
+                        globy::GlobyBridge::GetInstance().OnAiSpeechText(message);
                     });
                 }
             }
@@ -734,7 +749,10 @@ void Application::InitializeProtocol() {
                 Schedule([display, message = std::string(text->valuestring),
                           glyphs = std::move(glyphs), bpp]() {
                     display->AddTextGlyphs(glyphs, bpp);
-                    display->SetChatMessage("user", message.c_str());
+                    if (!globy::GlobyBridge::GetInstance().IsLearnOverlayVisible()) {
+                        display->SetChatMessage("user", message.c_str());
+                    }
+                    globy::GlobyBridge::GetInstance().OnUserSpeechText(message);
                 });
             }
         } else if (strcmp(type->valuestring, "llm") == 0) {
@@ -1401,6 +1419,20 @@ bool Application::UpgradeFirmware(const std::string& url, const std::string& ver
     }
 }
 
+void Application::StopAiSession() {
+    Schedule([this]() {
+        if (GetDeviceState() == kDeviceStateSpeaking) {
+            AbortSpeaking(kAbortReasonNone);
+        }
+        if (protocol_ && protocol_->IsAudioChannelOpened()) {
+            protocol_->CloseAudioChannel();
+        }
+        if (GetDeviceState() != kDeviceStateIdle) {
+            SetDeviceState(kDeviceStateIdle);
+        }
+    });
+}
+
 void Application::WakeWordInvoke(const std::string& wake_word) {
     if (!protocol_) {
         return;
@@ -1444,6 +1476,11 @@ bool Application::CanEnterSleepMode() {
     }
 
     if (!audio_service_.IsIdle()) {
+        return false;
+    }
+
+    if (globy::GlobyBridge::GetInstance().IsMediaActive() ||
+        globy::GlobyBridge::GetInstance().IsFocusRunning()) {
         return false;
     }
 

@@ -1,8 +1,12 @@
 #include "idle_screen.h"
 #include "globy_host_if.h"
 #include "globy_bridge.h"
+#include "globy_focus.h"
+#include "globy_learn.h"
 #include "general_timer.h"
 #include <material_symbols.h>
+
+LV_FONT_DECLARE(font_material_symbols_20_4);
 
 #include <esp_log.h>
 #include <esp_random.h>
@@ -216,7 +220,11 @@ IdleScreen::IdleScreen(globy::IGlobyHost* host)
     esp_timer_create_args_t idle_timer_args = {
         .callback = [](void* arg) {
             auto self = static_cast<IdleScreen*>(arg);
-            self->CheckIdleTimeout();
+            if (self->host_) {
+                self->host_->Schedule([self]() {
+                    self->CheckIdleTimeout();
+                });
+            }
         },
         .arg = this,
         .dispatch_method = ESP_TIMER_TASK,
@@ -229,8 +237,12 @@ IdleScreen::IdleScreen(globy::IGlobyHost* host)
     esp_timer_create_args_t update_timer_args = {
         .callback = [](void* arg) {
             auto self = static_cast<IdleScreen*>(arg);
-            if (self->is_active_) {
-                self->UpdateDisplay();
+            if (self->host_) {
+                self->host_->Schedule([self]() {
+                    if (self->is_active_) {
+                        self->UpdateDisplay();
+                    }
+                });
             }
         },
         .arg = this,
@@ -463,6 +475,7 @@ bool IdleScreen::SetMainMenuPicker(const std::string& title, const std::string& 
                                    (picker_title_ == "Custom OTA") ||
                                    (picker_title_ == "Reset WiFi?") ||
                                    (picker_title_ == "Theme") ||
+                                   (picker_title_ == "Clock") ||
                                    (picker_title_ == "Learn");
     const bool is_wifi_picker = (picker_title_ == "Wi-Fi");
     const bool is_list_picker = (value.find('\n') != std::string::npos) ||
@@ -481,6 +494,12 @@ bool IdleScreen::SetMainMenuPicker(const std::string& title, const std::string& 
                                 is_wifi_picker ||
                                 is_setting_picker;
     GlobyDisplayLock lock(host_);
+    lv_obj_set_style_bg_opa(menu_panel_, LV_OPA_TRANSP, 0);
+    if (card_picker_title_) lv_obj_add_flag(card_picker_title_, LV_OBJ_FLAG_HIDDEN);
+    for (auto* dot : card_picker_dots_) {
+        if (dot) lv_obj_add_flag(dot, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (card_picker_box_) lv_obj_add_flag(card_picker_box_, LV_OBJ_FLAG_HIDDEN);
     lv_label_set_text(menu_title_, picker_title_.c_str());
     for (auto* row : menu_rows_) {
         if (row != nullptr) {
@@ -590,12 +609,107 @@ bool IdleScreen::SetMainMenuPicker(const std::string& title, const std::string& 
     return true;
 }
 
+bool IdleScreen::SetCardMenuPicker(const std::string& title,
+                                   const std::vector<CardMenuItem>& items,
+                                   int selected_index,
+                                   const CardMenuTheme& theme) {
+    if (!menu_visible_ || menu_panel_ == nullptr || card_picker_box_ == nullptr || items.empty()) {
+        return false;
+    }
+    last_activity_time_ = std::chrono::system_clock::now();
+    picker_visible_ = true;
+    picker_title_ = title;
+    picker_value_.clear();
+
+    const int total = static_cast<int>(items.size());
+    const int sel_idx = std::clamp(selected_index, 0, total - 1);
+    const int visible_count = std::min(total, 3);
+    const int start = (total > 3) ? std::clamp(sel_idx - 1, 0, total - 3) : 0;
+
+    GlobyDisplayLock lock(host_);
+    lv_obj_set_style_bg_color(menu_panel_, lv_color_hex(theme.bg), 0);
+    lv_obj_set_style_bg_opa(menu_panel_, LV_OPA_COVER, 0);
+
+    for (auto* row : menu_rows_) {
+        if (row != nullptr) lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (menu_stage_) lv_obj_add_flag(menu_stage_, LV_OBJ_FLAG_HIDDEN);
+    if (menu_hint_label_) lv_obj_add_flag(menu_hint_label_, LV_OBJ_FLAG_HIDDEN);
+    if (menu_wifi_guide_label_) lv_obj_add_flag(menu_wifi_guide_label_, LV_OBJ_FLAG_HIDDEN);
+
+    lv_label_set_text(card_picker_title_, title.c_str());
+    lv_obj_clear_flag(card_picker_title_, LV_OBJ_FLAG_HIDDEN);
+
+    const int active_dot = (sel_idx == 0) ? 0 : ((sel_idx == total - 1) ? 2 : 1);
+    for (int i = 0; i < 3; ++i) {
+        if (!card_picker_dots_[i]) continue;
+        if (total > 3) {
+            const bool is_act = (i == active_dot);
+            lv_obj_set_size(card_picker_dots_[i], is_act ? 6 : 4, is_act ? 6 : 4);
+            lv_obj_set_style_bg_color(card_picker_dots_[i],
+                lv_color_hex(is_act ? theme.accent : 0x475569), 0);
+            lv_obj_clear_flag(card_picker_dots_[i], LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(card_picker_dots_[i], LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
+    lv_obj_clear_flag(card_picker_box_, LV_OBJ_FLAG_HIDDEN);
+    for (int i = 0; i < 3; ++i) {
+        if (i >= visible_count) {
+            lv_obj_add_flag(card_picker_cards_[i], LV_OBJ_FLAG_HIDDEN);
+            continue;
+        }
+        const int idx = start + i;
+        const auto& item = items[idx];
+        const bool selected = (idx == sel_idx);
+
+        const uint32_t bg = item.is_back
+            ? (selected ? 0x334155 : 0x1E293B)
+            : (item.has_custom_colors
+                ? (selected ? item.sel_bg : item.bg)
+                : (selected ? theme.card_sel_bg : theme.card_bg));
+        const uint32_t bd = item.is_back
+            ? (selected ? 0x94A3B8 : 0x334155)
+            : (item.has_custom_colors
+                ? (selected ? item.sel_border : item.border)
+                : (selected ? theme.card_sel_border : theme.card_border));
+        const uint32_t ic_col = item.is_back
+            ? 0xCBD5E1
+            : (item.has_custom_colors ? item.accent : theme.accent);
+        const char* ic_txt = item.is_back
+            ? MATERIAL_SYMBOLS_ARROW_BACK
+            : (item.icon ? item.icon : MATERIAL_SYMBOLS_STAR);
+
+        lv_obj_set_style_bg_color(card_picker_cards_[i], lv_color_hex(bg), 0);
+        lv_obj_set_style_border_color(card_picker_cards_[i], lv_color_hex(bd), 0);
+        lv_obj_set_style_text_color(card_picker_icons_[i], lv_color_hex(ic_col), 0);
+        lv_label_set_text(card_picker_icons_[i], ic_txt);
+
+        lv_label_set_long_mode(
+            card_picker_labels_[i],
+            selected ? LV_LABEL_LONG_SCROLL_CIRCULAR : LV_LABEL_LONG_DOT);
+        lv_obj_set_style_anim_duration(card_picker_labels_[i], selected ? 9000 : 0, 0);
+        lv_label_set_text(card_picker_labels_[i], item.label.c_str());
+        lv_obj_clear_flag(card_picker_cards_[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    return true;
+}
+
 void IdleScreen::ClearMainMenuPicker() {
     picker_visible_ = false;
     picker_title_.clear();
     picker_value_.clear();
     if (menu_hint_label_ != nullptr) {
         GlobyDisplayLock lock(host_);
+        if (menu_panel_ != nullptr) {
+            lv_obj_set_style_bg_opa(menu_panel_, LV_OPA_TRANSP, 0);
+        }
+        if (card_picker_title_) lv_obj_add_flag(card_picker_title_, LV_OBJ_FLAG_HIDDEN);
+        for (auto* dot : card_picker_dots_) {
+            if (dot) lv_obj_add_flag(dot, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (card_picker_box_) lv_obj_add_flag(card_picker_box_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(menu_hint_label_, LV_OBJ_FLAG_HIDDEN);
         for (auto* row_label : picker_row_labels_) {
             if (row_label != nullptr) {
@@ -617,6 +731,12 @@ void IdleScreen::ClearMainMenuPicker() {
 }
 
 void IdleScreen::CheckIdleTimeout() {
+    // Pause idle timeout without destroying menu while Focus/Learn overlay is active.
+    if (globy::GlobyFocus::GetInstance().IsOverlayVisible() ||
+        globy::GlobyLearn::GetInstance().IsOverlayVisible()) {
+        last_activity_time_ = std::chrono::system_clock::now();
+        return;
+    }
     // Never show idle UI while any media is active.
     if (globy::GlobyBridge::GetInstance().IsMediaActive()) {
         last_activity_time_ = std::chrono::system_clock::now();
@@ -929,6 +1049,70 @@ void IdleScreen::CreateIdleScreenUI() {
         lv_obj_add_flag(picker_row_labels_[i], LV_OBJ_FLAG_HIDDEN);
     }
 
+    // 6b) Unified 3-card sliding picker widgets (O(1) RAM, reused across all submenus)
+    card_picker_title_ = lv_label_create(menu_panel_);
+    lv_obj_set_width(card_picker_title_, LV_HOR_RES - 48);
+    lv_obj_set_style_text_align(card_picker_title_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(card_picker_title_, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(card_picker_title_, lv_color_hex(0xFFFFFF), 0);
+    lv_label_set_long_mode(card_picker_title_, LV_LABEL_LONG_CLIP);
+    lv_obj_align(card_picker_title_, LV_ALIGN_TOP_MID, 0, 20);
+    lv_obj_add_flag(card_picker_title_, LV_OBJ_FLAG_HIDDEN);
+
+    for (size_t i = 0; i < 3; ++i) {
+        card_picker_dots_[i] = lv_obj_create(menu_panel_);
+        lv_obj_set_size(card_picker_dots_[i], 4, 4);
+        lv_obj_set_style_radius(card_picker_dots_[i], LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(card_picker_dots_[i], LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(card_picker_dots_[i], 0, 0);
+        lv_obj_set_style_pad_all(card_picker_dots_[i], 0, 0);
+        lv_obj_clear_flag(card_picker_dots_[i], LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_align(card_picker_dots_[i], LV_ALIGN_RIGHT_MID, -8, (static_cast<int>(i) - 1) * 12 + 6);
+        lv_obj_add_flag(card_picker_dots_[i], LV_OBJ_FLAG_HIDDEN);
+    }
+
+    card_picker_box_ = lv_obj_create(menu_panel_);
+    lv_obj_set_size(card_picker_box_, LV_HOR_RES - 32, 196);
+    lv_obj_align(card_picker_box_, LV_ALIGN_TOP_MID, 0, 56);
+    lv_obj_set_style_bg_opa(card_picker_box_, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(card_picker_box_, 0, 0);
+    lv_obj_set_style_pad_all(card_picker_box_, 0, 0);
+    lv_obj_set_style_pad_row(card_picker_box_, 10, 0);
+    lv_obj_set_flex_flow(card_picker_box_, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(card_picker_box_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_clear_flag(card_picker_box_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(card_picker_box_, LV_OBJ_FLAG_HIDDEN);
+
+    for (size_t i = 0; i < 3; ++i) {
+        card_picker_cards_[i] = lv_obj_create(card_picker_box_);
+        lv_obj_set_size(card_picker_cards_[i], LV_HOR_RES - 44, 56);
+        lv_obj_set_style_bg_opa(card_picker_cards_[i], LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(card_picker_cards_[i], 2, 0);
+        lv_obj_set_style_radius(card_picker_cards_[i], 18, 0);
+        lv_obj_set_style_pad_ver(card_picker_cards_[i], 0, 0);
+        lv_obj_set_style_pad_hor(card_picker_cards_[i], 14, 0);
+        lv_obj_clear_flag(card_picker_cards_[i], LV_OBJ_FLAG_SCROLLABLE);
+
+        lv_obj_t* row = lv_obj_create(card_picker_cards_[i]);
+        lv_obj_set_size(row, LV_PCT(100), LV_PCT(100));
+        lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(row, 0, 0);
+        lv_obj_set_style_pad_all(row, 0, 0);
+        lv_obj_set_style_pad_column(row, 12, 0);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+
+        card_picker_icons_[i] = lv_label_create(row);
+        lv_obj_set_style_text_font(card_picker_icons_[i], &font_material_symbols_20_4, 0);
+
+        card_picker_labels_[i] = lv_label_create(row);
+        lv_obj_set_flex_grow(card_picker_labels_[i], 1);
+        lv_obj_set_style_text_font(card_picker_labels_[i], &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(card_picker_labels_[i], lv_color_hex(0xFFFFFF), 0);
+        lv_label_set_long_mode(card_picker_labels_[i], LV_LABEL_LONG_DOT);
+    }
+
 #if defined(CONFIG_SD_CARD_ENABLE) && CONFIG_SD_CARD_ENABLE
     constexpr bool kSdEnabled = true;
 #else
@@ -943,12 +1127,12 @@ void IdleScreen::CreateIdleScreenUI() {
     const bool disable_alarm_menu = is_luxiaoban_154 || !kAlarmEnabled;
     static const char* kMenuLabels[6] = {
         "AI Talk", "Music", "Learn",
-        "Radio", "Alarm", "Setting"
+        "Radio", "Clock", "Setting"
     };
     static const char* kMenuIcons[6] = {
         MATERIAL_SYMBOLS_ROBOT_2,
         MATERIAL_SYMBOLS_MUSIC_NOTE,
-        MATERIAL_SYMBOLS_HELP,
+        MATERIAL_SYMBOLS_LANGUAGE,
         MATERIAL_SYMBOLS_VOLUME_UP,
         MATERIAL_SYMBOLS_ALARM,
         MATERIAL_SYMBOLS_SETTINGS
@@ -1099,9 +1283,7 @@ void IdleScreen::UpdateMainMenuStyles() {
         bool disabled = false;
         if (host_ && host_->IsOfflineMode()) {
             if (i == static_cast<int>(MainMenuItem::AiTalk) ||
-                i == static_cast<int>(MainMenuItem::LearnPlay) ||
-                i == static_cast<int>(MainMenuItem::Radio) ||
-                i == static_cast<int>(MainMenuItem::AlarmClock)) {
+                i == static_cast<int>(MainMenuItem::Radio)) {
                 disabled = true;
             }
         }
@@ -1187,7 +1369,17 @@ void IdleScreen::DestroyIdleScreenUI() {
         menu_rows_ = {};
         menu_icon_labels_ = {};
         menu_text_labels_ = {};
+        card_picker_title_ = nullptr;
+        card_picker_dots_ = {};
+        card_picker_box_ = nullptr;
+        card_picker_cards_ = {};
+        card_picker_icons_ = {};
+        card_picker_labels_ = {};
         last_hms_ = {-1, -1, -1};
+        last_date_cache_[0] = '\0';
+        last_weekday_cache_.clear();
+        last_wifi_icon_cache_ = nullptr;
+        last_bat_icon_cache_ = nullptr;
         greeting_name_.clear();
         greeting_mode_cache_ = true;
         bottom_line_phase_cache_ = -1;
@@ -1203,6 +1395,11 @@ void IdleScreen::DestroyIdleScreenUI() {
 
 void IdleScreen::UpdateDisplay() {
     if (!is_active_ || idle_container_ == nullptr) {
+        return;
+    }
+    if (globy::GlobyFocus::GetInstance().IsOverlayVisible() ||
+        globy::GlobyLearn::GetInstance().IsOverlayVisible()) {
+        last_activity_time_ = std::chrono::system_clock::now();
         return;
     }
 
@@ -1318,38 +1515,35 @@ void IdleScreen::UpdateDisplay() {
     }
 
     // Update date in DD-MM-YY format (only when changed).
-    static char s_last_date[16] = "";
     strftime(date_buf, sizeof(date_buf), "%d-%m-%y", &timeinfo);
-    if (strcmp(date_buf, s_last_date) != 0) {
-        strncpy(s_last_date, date_buf, sizeof(s_last_date) - 1);
+    if (strcmp(date_buf, last_date_cache_) != 0) {
+        strncpy(last_date_cache_, date_buf, sizeof(last_date_cache_) - 1);
+        last_date_cache_[sizeof(last_date_cache_) - 1] = '\0';
         lv_label_set_text(date_label_, date_buf);
     }
 
     // Update weekday (only when changed).
-    static std::string s_last_weekday;
     std::string weekday_str = GetWeekDay();
-    if (weekday_str != s_last_weekday) {
-        s_last_weekday = weekday_str;
+    if (weekday_str != last_weekday_cache_) {
+        last_weekday_cache_ = weekday_str;
         lv_label_set_text(weekday_label_, weekday_str.c_str());
     }
 
     if (host_ && wifi_icon_label_ != nullptr) {
-        static const char* s_last_wifi_icon = nullptr;
         const char* icon = host_->GetNetworkStateIcon();
-        if (icon != s_last_wifi_icon) {
-            s_last_wifi_icon = icon;
+        if (icon != last_wifi_icon_cache_) {
+            last_wifi_icon_cache_ = icon;
             lv_label_set_text(wifi_icon_label_, icon);
         }
     }
     if (host_ && battery_icon_label_ != nullptr) {
-        static const char* s_last_bat_icon = nullptr;
         int battery_level = 0;
         bool charging = false;
         bool discharging = false;
         if (host_->GetBatteryLevel(battery_level, charging, discharging)) {
             const char* icon = GetBatteryIconByLevel(battery_level, charging);
-            if (icon != s_last_bat_icon) {
-                s_last_bat_icon = icon;
+            if (icon != last_bat_icon_cache_) {
+                last_bat_icon_cache_ = icon;
                 lv_label_set_text(battery_icon_label_, icon);
             }
         }
@@ -1562,6 +1756,8 @@ bool IdleScreen::SelectMainMenuItem() { return false; }
 void IdleScreen::SetMainMenuSelectCallback(std::function<void(MainMenuItem)>) {}
 
 bool IdleScreen::SetMainMenuPicker(const std::string&, const std::string&) { return false; }
+
+bool IdleScreen::SetCardMenuPicker(const std::string&, const std::vector<CardMenuItem>&, int, const CardMenuTheme&) { return false; }
 
 void IdleScreen::ClearMainMenuPicker() {}
 

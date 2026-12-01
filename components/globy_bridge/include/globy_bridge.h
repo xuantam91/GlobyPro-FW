@@ -32,10 +32,14 @@ public:
 
     void Initialize(IGlobyHost* host);
     void OnDeviceStateChanged(int old_state, int new_state);
+    void OnAiSpeechText(const std::string& text);
+    void OnUserSpeechText(const std::string& text);
+    bool IsLearnOverlayVisible() const;
     void OnRegisterMcpTools();
     void StopAllMedia();
     void StopOtherMedia(MediaType keep);
     bool IsMediaActive() const;
+    bool IsFocusRunning() const;
     void StartMediaLoadingVisualizer(MediaType type, const std::string& title);
     void EndMediaLoading(bool stop_if_idle);
 

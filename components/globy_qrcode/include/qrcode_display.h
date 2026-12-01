@@ -51,6 +51,11 @@ public:
     bool Show(const std::string& url, const std::string& display_text = "");
 
     /**
+     * @brief Render a dedicated premium Wi-Fi Setup QR screen for a SoftAP SSID.
+     */
+    bool ShowWifiSetup(const std::string& ssid);
+
+    /**
      * @brief Remove the QR code canvas from screen.
      *
      * Acquires LVGL lock internally.  Safe to call when not displayed.

@@ -4,6 +4,7 @@
 #include "application.h"
 #include "system_info.h"
 #include "settings.h"
+#include "qrcode_display.h"
 #include "assets/lang_config.h"
 
 #include <freertos/FreeRTOS.h>
@@ -54,7 +55,7 @@ void WifiBoard::StartNetwork() {
 
     // Initialize WiFi manager
     WifiManagerConfig config;
-    config.ssid_prefix = "Xiaozhi";
+    config.ssid_prefix = "GLOBY";
     config.language = Lang::CODE;
     config.show_ota_config = true;
     config.show_sleep_config = true;
@@ -98,6 +99,12 @@ void WifiBoard::StartNetwork() {
 }
 
 void WifiBoard::TryWifiConnect() {
+    if (force_wifi_config_) {
+        force_wifi_config_ = false;
+        vTaskDelay(pdMS_TO_TICKS(400));
+        StartWifiConfigMode();
+        return;
+    }
     auto& ssid_manager = SsidManager::GetInstance();
     bool have_ssid = !ssid_manager.GetSsidList().empty();
 
@@ -124,6 +131,7 @@ void WifiBoard::OnNetworkEvent(NetworkEvent event, const std::string& data) {
             Blufi::GetInstance().deinit();
 #endif
             in_config_mode_ = false;
+            qrcode::QRCodeDisplay::GetInstance().Clear();
             ESP_LOGI(TAG, "Connected to WiFi: %s", data.c_str());
             break;
         case NetworkEvent::Scanning:
@@ -142,6 +150,7 @@ void WifiBoard::OnNetworkEvent(NetworkEvent event, const std::string& data) {
         case NetworkEvent::WifiConfigModeExit:
             ESP_LOGI(TAG, "WiFi config mode exited");
             in_config_mode_ = false;
+            qrcode::QRCodeDisplay::GetInstance().Clear();
             // Try to connect with the new credentials
             TryWifiConnect();
             break;
@@ -176,14 +185,16 @@ void WifiBoard::StartWifiConfigMode() {
 
     wifi_manager.StartConfigAp();
 
-    // Show config prompt after a short delay
+    // Show config prompt and centered Wi-Fi Setup QR after a short delay
     Application::GetInstance().Schedule([&wifi_manager]() {
+        std::string ssid = wifi_manager.GetApSsid();
         std::string hint = Lang::Strings::CONNECT_TO_HOTSPOT;
-        hint += wifi_manager.GetApSsid();
+        hint += ssid;
         hint += Lang::Strings::ACCESS_VIA_BROWSER;
         hint += wifi_manager.GetApWebUrl();
 
         Application::GetInstance().Alert(Lang::Strings::WIFI_CONFIG_MODE, hint.c_str(), "gear", Lang::Sounds::OGG_WIFICONFIG);
+        qrcode::QRCodeDisplay::GetInstance().ShowWifiSetup(ssid);
     });
 #elif CONFIG_USE_ESP_BLUFI_WIFI_PROVISIONING
     auto &blufi = Blufi::GetInstance();

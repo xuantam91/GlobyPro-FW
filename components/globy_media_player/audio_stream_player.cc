@@ -503,6 +503,7 @@ void AudioStreamPlayer::SourceDataLoop(const std::string& source)
         int n = http->Read(buf, AUDIO_HTTP_CHUNK_SIZE).value_or(-1);
 
         if (n <= 0) {
+            if (!is_source_active_ || !is_playing_) break;
             if (n == 0 && reconnects == 0 && (content_length_ == 0 || total >= content_length_)) {
                 ESP_LOGI(TAG, "HTTP stream ended after %zu bytes", total);
                 break;
@@ -946,8 +947,12 @@ void AudioStreamPlayer::PlayLoopCompressed()
         /* Successful decode */
         ret = esp_audio_simple_dec_get_info(decoder_, &dec_info_);
         if (ret != ESP_AUDIO_ERR_OK) {
-            ESP_LOGE(TAG, "Failed to get decoder info: %d", ret);
             info_error_streak++;
+            if (info_error_streak % 25 == 0) {
+                ESP_LOGW(TAG, "Waiting for decoder info (%d, streak=%d)", ret, info_error_streak);
+            } else {
+                ESP_LOGD(TAG, "Failed to get decoder info: %d", ret);
+            }
             if (!dec_info_ready_ && info_error_streak >= 80) {
                 ESP_LOGE(TAG, "Decoder info unrecoverable, abort track");
                 playback_error_ = true;

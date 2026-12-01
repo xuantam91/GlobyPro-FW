@@ -6,6 +6,8 @@
 #include "esp32_sd_music.h"
 #include "general_timer.h"
 #include "qrcode_display.h"
+#include "globy_focus.h"
+#include "globy_learn.h"
 
 #include <cJSON.h>
 #include <esp_log.h>
@@ -130,6 +132,8 @@ void GlobyMcpTools::RegisterAll(IGlobyHost* host) {
     RegisterMusicTools(host);
     RegisterRadioTools(host);
     RegisterSdMusicTools(host);
+    RegisterFocusTools(host);
+    RegisterLearnTools(host);
     ESP_LOGI(TAG, "Registered all GLOBY MCP tools");
 }
 
@@ -182,76 +186,39 @@ void GlobyMcpTools::RegisterAlarmTools(IGlobyHost* host) {
         });
 
     host->RegisterMcpTool(
-        "self.alarm_clock",
-        "Create a new alarm at absolute local datetime. Use when user asks to set/add/create an alarm.",
+        "self.alarm.manage",
+        "Manage daily alarms and reminders (Wake Up, Go to School, Dinner, Homework, Bedtime). action: list, set, delete, or open.",
         {
-            {"year", GlobyMcpParam::Type::Integer, true, 1700, 2050, true, "", 2026, false},
-            {"month", GlobyMcpParam::Type::Integer, true, 1, 12, true, "", 1, false},
-            {"day", GlobyMcpParam::Type::Integer, true, 1, 31, true, "", 1, false},
-            {"hour", GlobyMcpParam::Type::Integer, true, 0, 23, true, "", 0, false},
-            {"minute", GlobyMcpParam::Type::Integer, true, 0, 59, true, "", 0, false},
-            {"second", GlobyMcpParam::Type::Integer, true, 0, 59, true, "", 0, false},
-            {"message", GlobyMcpParam::Type::String, false, 0, 0, false, "Alarm", 0, false},
+            {"action", GlobyMcpParam::Type::String, true, 0, 0, false, "list", 0, false},
+            {"hour", GlobyMcpParam::Type::Integer, false, 0, 23, true, "", 7, false},
+            {"minute", GlobyMcpParam::Type::Integer, false, 0, 59, true, "", 0, false},
+            {"label", GlobyMcpParam::Type::String, false, 0, 0, false, "Alarm", 0, false},
+            {"daily", GlobyMcpParam::Type::Boolean, false, 0, 0, false, "", 0, true},
+            {"index", GlobyMcpParam::Type::Integer, false, -1, 999, true, "", -1, false},
         },
-        [](const GlobyMcpArgs& args) -> std::string {
-            auto* timer = GlobyBridge::GetInstance().GetGeneralTimer();
-            if (!timer) return "{\"success\": false, \"message\": \"alarm clock is not available\"}";
-            struct tm tm_time{};
-            tm_time.tm_year = args.GetInt("year", 2026) - 1900;
-            tm_time.tm_mon = args.GetInt("month", 1) - 1;
-            tm_time.tm_mday = args.GetInt("day", 1);
-            tm_time.tm_hour = args.GetInt("hour", 0);
-            tm_time.tm_min = args.GetInt("minute", 0);
-            tm_time.tm_sec = args.GetInt("second", 0);
-            tm_time.tm_isdst = -1;
-            time_t trigger_time = mktime(&tm_time);
-            if (trigger_time == static_cast<time_t>(-1)) {
-                return "{\"success\": false, \"message\": \"invalid alarm time\"}";
+        [host](const GlobyMcpArgs& args) -> std::string {
+            std::string act = ToLowerAscii(args.GetString("action", "list"));
+            if (act == "list") {
+                return GlobyFocus::GetInstance().GetAlarmsJson();
             }
-            std::string msg = args.GetString("message", "Alarm");
-            if (msg.empty()) msg = "Alarm";
-            char* msg_buf = static_cast<char*>(std::malloc(msg.size() + 1));
-            if (!msg_buf) return "{\"success\": false, \"message\": \"out of memory\"}";
-            std::memcpy(msg_buf, msg.c_str(), msg.size() + 1);
-            timer->TimerAddTimerEventAbsolute(trigger_time, E_PET_TIMER_FUNCTION, 1, msg_buf, false);
-            return "{\"success\": true, \"message\": \"Alarm set\"}";
-        });
-
-    host->RegisterMcpTool(
-        "self.alarm_clock.list",
-        "List upcoming scheduled alarms.",
-        {},
-        [](const GlobyMcpArgs&) -> std::string {
-            auto* timer = GlobyBridge::GetInstance().GetGeneralTimer();
-            if (!timer) return "{\"success\": false, \"alarms\": []}";
-            std::vector<alarm_snapshot_t> list;
-            timer->ListUpcomingAlarms(list, 64, false);
-            cJSON* root = cJSON_CreateObject();
-            cJSON_AddBoolToObject(root, "success", true);
-            cJSON* arr = cJSON_AddArrayToObject(root, "alarms");
-            for (const auto& a : list) {
-                struct tm tm_info{};
-                localtime_r(&a.trigger_time, &tm_info);
-                char buf[32] = {0};
-                strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tm_info);
-                cJSON* obj = cJSON_CreateObject();
-                cJSON_AddNumberToObject(obj, "index", a.index);
-                cJSON_AddStringToObject(obj, "time", buf);
-                cJSON_AddStringToObject(obj, "message", a.message.c_str());
-                cJSON_AddItemToArray(arr, obj);
+            if (act == "open") {
+                host->Schedule([]() { GlobyFocus::GetInstance().OpenAlarmOverlay(); });
+                return "{\"success\":true}";
             }
-            return JsonToString(root);
-        });
-
-    host->RegisterMcpTool(
-        "self.alarm_clock.delete",
-        "Delete an alarm by its index from self.alarm_clock.list.",
-        {{"index", GlobyMcpParam::Type::Integer, true, 0, 999, true, "", 0, false}},
-        [](const GlobyMcpArgs& args) -> std::string {
-            auto* timer = GlobyBridge::GetInstance().GetGeneralTimer();
-            if (!timer) return "{\"success\": false}";
-            bool ok = timer->DeleteAlarmByIndex(args.GetInt("index", 0));
-            return ok ? "{\"success\": true}" : "{\"success\": false}";
+            if (act == "delete") {
+                bool ok = GlobyFocus::GetInstance().DeleteAlarm(
+                    args.GetString("label", ""), args.GetInt("index", -1));
+                return ok ? "{\"success\":true}" : "{\"success\":false}";
+            }
+            if (act == "set") {
+                bool ok = GlobyFocus::GetInstance().SetAlarm(
+                    args.GetInt("hour", 7),
+                    args.GetInt("minute", 0),
+                    args.GetString("label", "Alarm"),
+                    args.GetBool("daily", true));
+                return ok ? "{\"success\":true}" : "{\"success\":false}";
+            }
+            return "{\"success\":false,\"error\":\"unknown_action\"}";
         });
 #endif
 }
@@ -277,19 +244,31 @@ void GlobyMcpTools::RegisterMusicTools(IGlobyHost* host) {
             if (generic) {
                 std::string sd_msg;
                 if (TryPlayOfflineFromSd(sd, "", sd_msg)) {
-                    return "{\"success\": true, \"source\": \"sd_card\", \"message\": \"" + sd_msg + "\"}";
+                    cJSON* r = cJSON_CreateObject();
+                    cJSON_AddBoolToObject(r, "success", true);
+                    cJSON_AddStringToObject(r, "source", "sd_card");
+                    cJSON_AddStringToObject(r, "message", sd_msg.c_str());
+                    return JsonToString(r);
                 }
             } else {
                 std::string matched;
                 if (TryFindAndPlayFromSd(sd, song, artist, matched)) {
-                    return "{\"success\": true, \"source\": \"sd_card\", \"track\": \"" + matched + "\"}";
+                    cJSON* r = cJSON_CreateObject();
+                    cJSON_AddBoolToObject(r, "success", true);
+                    cJSON_AddStringToObject(r, "source", "sd_card");
+                    cJSON_AddStringToObject(r, "track", matched.c_str());
+                    return JsonToString(r);
                 }
             }
 
             if (!wifi_ok) {
                 std::string offline_msg;
                 bool ok = TryPlayOfflineFromSd(sd, song, offline_msg);
-                return std::string("{\"success\": ") + (ok ? "true" : "false") + ", \"offline\": true, \"message\": \"" + offline_msg + "\"}";
+                cJSON* r = cJSON_CreateObject();
+                cJSON_AddBoolToObject(r, "success", ok);
+                cJSON_AddBoolToObject(r, "offline", true);
+                cJSON_AddStringToObject(r, "message", offline_msg.c_str());
+                return JsonToString(r);
             }
 
             std::string q_song = generic ? PickOnlineMusicSeed() : song;
@@ -299,7 +278,11 @@ void GlobyMcpTools::RegisterMusicTools(IGlobyHost* host) {
             if (!music->Download(q_song, q_artist)) {
                 std::string offline_msg;
                 if (TryPlayOfflineFromSd(sd, q_song, offline_msg)) {
-                    return "{\"success\": true, \"source\": \"sd_card\", \"message\": \"" + offline_msg + "\"}";
+                    cJSON* r = cJSON_CreateObject();
+                    cJSON_AddBoolToObject(r, "success", true);
+                    cJSON_AddStringToObject(r, "source", "sd_card");
+                    cJSON_AddStringToObject(r, "message", offline_msg.c_str());
+                    return JsonToString(r);
                 }
                 return "{\"success\": false, \"message\": \"Failed to get music resource\"}";
             }
@@ -346,13 +329,20 @@ void GlobyMcpTools::RegisterRadioTools(IGlobyHost* host) {
             if (host->GetWifiIp().empty()) {
                 std::string offline_msg;
                 bool ok = TryPlayOfflineFromSd(GlobyBridge::GetInstance().GetSdMusic(), "", offline_msg);
-                return std::string("{\"success\": ") + (ok ? "true" : "false") + ", \"offline\": true, \"message\": \"" + offline_msg + "\"}";
+                cJSON* r = cJSON_CreateObject();
+                cJSON_AddBoolToObject(r, "success", ok);
+                cJSON_AddBoolToObject(r, "offline", true);
+                cJSON_AddStringToObject(r, "message", offline_msg.c_str());
+                return JsonToString(r);
             }
             GlobyBridge::GetInstance().StopOtherMedia(GlobyBridge::MediaType::Radio);
             host->EnsureIdleForMedia();
             bool ok = radio->PlayStation(name);
-            return ok ? ("{\"success\": true, \"message\": \"Playing " + name + "\"}")
-                      : ("{\"success\": false, \"message\": \"Station not found: " + name + "\"}");
+            cJSON* r = cJSON_CreateObject();
+            cJSON_AddBoolToObject(r, "success", ok);
+            std::string msg = ok ? ("Playing " + name) : ("Station not found: " + name);
+            cJSON_AddStringToObject(r, "message", msg.c_str());
+            return JsonToString(r);
         });
 
     host->RegisterMcpTool(
@@ -514,6 +504,137 @@ void GlobyMcpTools::RegisterSdMusicTools(IGlobyHost* host) {
             return JsonToString(root);
         });
 #endif
+}
+
+void GlobyMcpTools::RegisterFocusTools(IGlobyHost* host) {
+    host->RegisterMcpTool(
+        "self.focus.control",
+        "Control the kids Focus / Pomodoro timer: action is start, pause, resume, stop, or status.",
+        {
+            {"action", GlobyMcpParam::Type::String, true, 0, 0, false, "start", 0, false},
+            {"minutes", GlobyMcpParam::Type::Integer, false, 1, 90, true, "", 25, false},
+            {"label", GlobyMcpParam::Type::String, false, 0, 0, false, "Focus Time", 0, false},
+        },
+        [host](const GlobyMcpArgs& args) -> std::string {
+            std::string act = ToLowerAscii(args.GetString("action", "status"));
+            if (act == "status") {
+                return GlobyFocus::GetInstance().GetStatusJson();
+            }
+            int mins = args.GetInt("minutes", 25);
+            std::string label = args.GetString("label", "Focus Time");
+            host->Schedule([act, mins, label]() {
+                if (act == "start") {
+                    GlobyFocus::GetInstance().OpenOverlay();
+                    GlobyFocus::GetInstance().Start(mins, label);
+                } else if (act == "pause") {
+                    GlobyFocus::GetInstance().Pause();
+                } else if (act == "resume") {
+                    GlobyFocus::GetInstance().Resume();
+                } else if (act == "stop") {
+                    GlobyFocus::GetInstance().Stop(true);
+                }
+            });
+            return "{\"success\":true,\"action\":\"" + act + "\"}";
+        });
+}
+
+void GlobyMcpTools::RegisterLearnTools(IGlobyHost* host) {
+    host->RegisterMcpTool(
+        "self.learn.get_info",
+        "Get GLOBY Learn data for topic: today, vocabulary, speaking, presentation, or profile.",
+        {
+            {"topic", GlobyMcpParam::Type::String, true, 0, 0, false, "today", 0, false},
+        },
+        [](const GlobyMcpArgs& args) -> std::string {
+            std::string topic = ToLowerAscii(args.GetString("topic", "today"));
+            if (topic == "vocabulary" || topic == "vocab") {
+                return GlobyLearn::GetInstance().GetVocabularyJson();
+            }
+            if (topic == "speaking") {
+                return GlobyLearn::GetInstance().GetSpeakingJson();
+            }
+            if (topic == "presentation" || topic == "present") {
+                return GlobyLearn::GetInstance().GetPresentationJson();
+            }
+            if (topic == "rewards" || topic == "profile" || topic == "stars") {
+                return GlobyLearn::GetInstance().GetRewardsJson();
+            }
+            return GlobyLearn::GetInstance().GetTodayJson();
+        });
+
+    host->RegisterMcpTool(
+        "self.learn.open_section",
+        "Open a Learn section (vocabulary, speaking, presentation, focus, profile) or switch vocab word. Use section='next_vocab' when user says next, next word, next one, new word, continue, move on, or tiep theo / tu moi / chuyen tu.",
+        {
+            {"section", GlobyMcpParam::Type::String, true, 0, 0, false, "profile", 0, false},
+        },
+        [host](const GlobyMcpArgs& args) -> std::string {
+            std::string sec = ToLowerAscii(args.GetString("section", "profile"));
+            if (sec == "next_vocab" || sec == "next_word" || sec == "next" ||
+                sec == "next_one" || sec == "new_word" || sec == "continue" || sec == "forward") {
+                return GlobyLearn::GetInstance().StepVocabulary(1);
+            }
+            if (sec == "prev_vocab" || sec == "prev_word" || sec == "prev" ||
+                sec == "previous" || sec == "back_word") {
+                return GlobyLearn::GetInstance().StepVocabulary(-1);
+            }
+            host->Schedule([sec]() {
+                if (sec == "focus") {
+                    GlobyFocus::GetInstance().OpenOverlay();
+                } else if (sec == "vocabulary" || sec == "vocab") {
+                    GlobyLearn::GetInstance().OpenSection(GlobyLearn::Section::Vocabulary);
+                } else if (sec == "speaking") {
+                    GlobyLearn::GetInstance().OpenSection(GlobyLearn::Section::Speaking);
+                } else if (sec == "presentation") {
+                    GlobyLearn::GetInstance().OpenSection(GlobyLearn::Section::Presentation);
+                } else if (sec == "rewards" || sec == "profile" || sec == "my_profile" || sec == "stars") {
+                    GlobyLearn::GetInstance().OpenSection(GlobyLearn::Section::Rewards);
+                } else {
+                    GlobyLearn::GetInstance().OpenSection(GlobyLearn::Section::Today);
+                }
+            });
+            return "{\"success\":true,\"section\":\"" + sec + "\"}";
+        });
+
+    host->RegisterMcpTool(
+        "self.learn.submit_vocab_result",
+        "Submit score (0-100), feedback comment, and needs_review flag for one practiced vocabulary word to GLOBY Learn.",
+        {
+            {"word", GlobyMcpParam::Type::String, true, 0, 0, false, "", 0, false},
+            {"score", GlobyMcpParam::Type::Integer, true, 0, 100, true, "", 85, false},
+            {"comment", GlobyMcpParam::Type::String, false, 0, 0, false, "", 0, false},
+            {"needs_review", GlobyMcpParam::Type::Boolean, false, 0, 0, false, "", 0, false},
+        },
+        [](const GlobyMcpArgs& args) -> std::string {
+            bool ok = GlobyLearn::GetInstance().SubmitVocabResult(
+                args.GetString("word"),
+                args.GetInt("score", 85),
+                args.GetString("comment"),
+                args.GetBool("needs_review", false));
+            return ok ? "{\"success\":true}" : "{\"success\":false}";
+        });
+
+    host->RegisterMcpTool(
+        "self.learn.submit_practice_result",
+        "Submit Speaking or Presentation practice score (0-100), comment, and mark completed on GLOBY Learn.",
+        {
+            {"mode", GlobyMcpParam::Type::String, true, 0, 0, false, "speaking", 0, false},
+            {"lesson_id", GlobyMcpParam::Type::String, false, 0, 0, false, "", 0, false},
+            {"score", GlobyMcpParam::Type::Integer, true, 0, 100, true, "", 85, false},
+            {"comment", GlobyMcpParam::Type::String, false, 0, 0, false, "", 0, false},
+            {"completed", GlobyMcpParam::Type::Boolean, false, 0, 0, false, "", 0, true},
+        },
+        [](const GlobyMcpArgs& args) -> std::string {
+            std::string mode = ToLowerAscii(args.GetString("mode", "speaking"));
+            std::string lid = args.GetString("lesson_id");
+            int sc = args.GetInt("score", 85);
+            std::string cm = args.GetString("comment");
+            bool comp = args.GetBool("completed", true);
+            bool ok = (mode == "presentation")
+                ? GlobyLearn::GetInstance().SubmitPresentationResult(lid, sc, cm, comp)
+                : GlobyLearn::GetInstance().SubmitSpeakingResult(lid, sc, cm, comp);
+            return ok ? "{\"success\":true}" : "{\"success\":false}";
+        });
 }
 
 } // namespace globy

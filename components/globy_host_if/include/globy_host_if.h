@@ -119,6 +119,7 @@ struct IGlobyHost {
     // UI & AI interaction helpers
     virtual bool SendPromptToAi(const std::string& prompt) = 0;
     virtual void StartAiListening() = 0;
+    virtual void StopAiSession() = 0;
     virtual void PlayBuiltinSound(const std::string& ogg_name) = 0;
     virtual void ShowNotification(const std::string& message) = 0;
     virtual void Alert(const std::string& status, const std::string& message,

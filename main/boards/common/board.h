@@ -41,6 +41,12 @@ enum class PowerSaveLevel {
     PERFORMANCE,  // No power saving (maximum power consumption / full performance)
 };
 
+enum class StartupAction {
+    kNormal = 0,
+    kWifiConfig = 1,
+    kOffline = 2,
+};
+
 // Network event callback type (event, data)
 // data contains additional info like SSID for Connecting/Connected events
 using NetworkEventCallback = std::function<void(NetworkEvent event, const std::string& data)>;
@@ -89,6 +95,7 @@ public:
     virtual void SetPowerSaveLevel(PowerSaveLevel level) = 0;
     virtual bool RequestShutdown() { return false; }
     virtual void ApplyPowerSaveSettings() {}
+    virtual StartupAction PromptStartupAction() { return StartupAction::kNormal; }
     virtual std::string GetBoardJson() = 0;
     virtual std::string GetDeviceStatusJson() = 0;
 };
