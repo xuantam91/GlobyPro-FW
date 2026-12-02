@@ -192,6 +192,72 @@ std::string Utf8Truncate(const std::string& s, size_t max_chars) {
     return out;
 }
 
+void StopDayNightIconAnim(lv_obj_t* obj) {
+    if (!obj) return;
+    lv_anim_delete(obj, nullptr);
+    lv_obj_set_y(obj, 44);
+    lv_obj_set_style_image_opa(obj, LV_OPA_COVER, 0);
+}
+
+void StartDayNightIconAnim(lv_obj_t* obj) {
+    if (!obj) return;
+    StopDayNightIconAnim(obj);
+
+    lv_anim_t a_y;
+    lv_anim_init(&a_y);
+    lv_anim_set_var(&a_y, obj);
+    lv_anim_set_values(&a_y, 44, 41);
+    lv_anim_set_duration(&a_y, 900);
+    lv_anim_set_playback_duration(&a_y, 900);
+    lv_anim_set_repeat_count(&a_y, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_set_repeat_delay(&a_y, 6500);
+    lv_anim_set_path_cb(&a_y, lv_anim_path_ease_in_out);
+    lv_anim_set_exec_cb(&a_y, [](void* target, int32_t v) {
+        lv_obj_set_y(static_cast<lv_obj_t*>(target), v);
+    });
+    lv_anim_start(&a_y);
+
+    lv_anim_t a_opa;
+    lv_anim_init(&a_opa);
+    lv_anim_set_var(&a_opa, obj);
+    lv_anim_set_values(&a_opa, LV_OPA_COVER, LV_OPA_80);
+    lv_anim_set_duration(&a_opa, 900);
+    lv_anim_set_playback_duration(&a_opa, 900);
+    lv_anim_set_repeat_count(&a_opa, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_set_repeat_delay(&a_opa, 6500);
+    lv_anim_set_path_cb(&a_opa, lv_anim_path_ease_in_out);
+    lv_anim_set_exec_cb(&a_opa, [](void* target, int32_t v) {
+        lv_obj_set_style_image_opa(static_cast<lv_obj_t*>(target), static_cast<lv_opa_t>(v), 0);
+    });
+    lv_anim_start(&a_opa);
+}
+
+void StopMascotAnim(lv_obj_t* obj) {
+    if (!obj) return;
+    lv_anim_delete(obj, nullptr);
+    lv_obj_set_y(obj, 0);
+}
+
+void StartMascotAnim(lv_obj_t* obj) {
+    if (!obj) return;
+    StopMascotAnim(obj);
+
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, obj);
+    lv_anim_set_values(&a, 0, -2);
+    lv_anim_set_duration(&a, 700);
+    lv_anim_set_playback_duration(&a, 700);
+    lv_anim_set_delay(&a, 3500);
+    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_set_repeat_delay(&a, 8500);
+    lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+    lv_anim_set_exec_cb(&a, [](void* target, int32_t v) {
+        lv_obj_set_y(static_cast<lv_obj_t*>(target), v);
+    });
+    lv_anim_start(&a);
+}
+
 const std::array<const char*, 4> kGreetingTemplates = {
     "Hi, {name}! Let's Chat",
     "Welcome back, {name}!",
@@ -414,10 +480,16 @@ bool IdleScreen::ToggleMainMenu() {
                 lv_obj_clear_flag(row, LV_OBJ_FLAG_HIDDEN);
             }
         }
-        if (day_night_icon_img_) lv_obj_add_flag(day_night_icon_img_, LV_OBJ_FLAG_HIDDEN);
+        if (day_night_icon_img_) {
+            StopDayNightIconAnim(day_night_icon_img_);
+            lv_obj_add_flag(day_night_icon_img_, LV_OBJ_FLAG_HIDDEN);
+        }
         if (time_label_) lv_obj_add_flag(time_label_, LV_OBJ_FLAG_HIDDEN);
         if (date_label_) lv_obj_add_flag(date_label_, LV_OBJ_FLAG_HIDDEN);
-        if (companion_card_) lv_obj_add_flag(companion_card_, LV_OBJ_FLAG_HIDDEN);
+        if (companion_card_) {
+            StopMascotAnim(companion_mascot_img_);
+            lv_obj_add_flag(companion_card_, LV_OBJ_FLAG_HIDDEN);
+        }
         if (greeting_label_ != nullptr) {
             lv_obj_add_flag(greeting_label_, LV_OBJ_FLAG_HIDDEN);
         }
@@ -437,10 +509,16 @@ bool IdleScreen::ToggleMainMenu() {
         if (slogan_label_ != nullptr) {
             lv_obj_add_flag(slogan_label_, LV_OBJ_FLAG_HIDDEN);
         }
-        if (day_night_icon_img_) lv_obj_clear_flag(day_night_icon_img_, LV_OBJ_FLAG_HIDDEN);
+        if (day_night_icon_img_) {
+            lv_obj_clear_flag(day_night_icon_img_, LV_OBJ_FLAG_HIDDEN);
+            StartDayNightIconAnim(day_night_icon_img_);
+        }
         if (time_label_) lv_obj_clear_flag(time_label_, LV_OBJ_FLAG_HIDDEN);
         if (date_label_) lv_obj_clear_flag(date_label_, LV_OBJ_FLAG_HIDDEN);
-        if (companion_card_) lv_obj_clear_flag(companion_card_, LV_OBJ_FLAG_HIDDEN);
+        if (companion_card_) {
+            lv_obj_clear_flag(companion_card_, LV_OBJ_FLAG_HIDDEN);
+            if (last_companion_state_ <= 0) StartMascotAnim(companion_mascot_img_);
+        }
         if (greeting_label_ != nullptr) {
             lv_obj_clear_flag(greeting_label_, LV_OBJ_FLAG_HIDDEN);
         }
@@ -483,10 +561,16 @@ bool IdleScreen::SelectMainMenuItem() {
         GlobyDisplayLock lock(host_);
         lv_obj_add_flag(menu_panel_, LV_OBJ_FLAG_HIDDEN);
         if (slogan_label_ != nullptr) lv_obj_add_flag(slogan_label_, LV_OBJ_FLAG_HIDDEN);
-        if (day_night_icon_img_) lv_obj_clear_flag(day_night_icon_img_, LV_OBJ_FLAG_HIDDEN);
+        if (day_night_icon_img_) {
+            lv_obj_clear_flag(day_night_icon_img_, LV_OBJ_FLAG_HIDDEN);
+            StartDayNightIconAnim(day_night_icon_img_);
+        }
         if (time_label_) lv_obj_clear_flag(time_label_, LV_OBJ_FLAG_HIDDEN);
         if (date_label_) lv_obj_clear_flag(date_label_, LV_OBJ_FLAG_HIDDEN);
-        if (companion_card_) lv_obj_clear_flag(companion_card_, LV_OBJ_FLAG_HIDDEN);
+        if (companion_card_) {
+            lv_obj_clear_flag(companion_card_, LV_OBJ_FLAG_HIDDEN);
+            if (last_companion_state_ <= 0) StartMascotAnim(companion_mascot_img_);
+        }
         if (greeting_label_ != nullptr) {
             lv_obj_clear_flag(greeting_label_, LV_OBJ_FLAG_HIDDEN);
         }
@@ -673,8 +757,9 @@ bool IdleScreen::SetCardMenuPicker(const std::string& title,
 
     GlobyDisplayLock lock(host_);
     const bool is_theme_picker = (title == "Theme");
-    if (is_theme_picker) {
-        // Transparent overlay so live PreviewTheme() background shows behind cards
+    const auto& ui_pal = globy::GetGlobyUiPalette(static_cast<int>(current_theme_));
+    if (is_theme_picker || !ui_pal.is_dark) {
+        // Transparent overlay so active theme background shows behind submenu cards
         lv_obj_set_style_bg_opa(menu_panel_, LV_OPA_TRANSP, 0);
     } else {
         lv_obj_set_style_bg_color(menu_panel_, lv_color_hex(theme.bg), 0);
@@ -688,16 +773,10 @@ bool IdleScreen::SetCardMenuPicker(const std::string& title,
     if (menu_hint_label_) lv_obj_add_flag(menu_hint_label_, LV_OBJ_FLAG_HIDDEN);
     if (menu_wifi_guide_label_) lv_obj_add_flag(menu_wifi_guide_label_, LV_OBJ_FLAG_HIDDEN);
 
-    if (is_theme_picker) {
-        const bool is_dark = (current_theme_ == Theme::Dark);
-        if (logo_img_) lv_obj_add_flag(logo_img_, LV_OBJ_FLAG_HIDDEN);
-        if (slogan_label_) lv_obj_add_flag(slogan_label_, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_style_text_color(card_picker_title_, lv_color_hex(is_dark ? 0xF1F5F9 : 0x432818), 0);
-    } else {
-        if (logo_img_) lv_obj_clear_flag(logo_img_, LV_OBJ_FLAG_HIDDEN);
-        if (slogan_label_ && menu_visible_) lv_obj_clear_flag(slogan_label_, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_style_text_color(card_picker_title_, lv_color_hex(0xFFFFFF), 0);
-    }
+    if (logo_img_) lv_obj_add_flag(logo_img_, LV_OBJ_FLAG_HIDDEN);
+    if (slogan_label_) lv_obj_add_flag(slogan_label_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_text_color(card_picker_title_,
+        lv_color_hex(ui_pal.is_dark ? 0xFFFFFF : ui_pal.text_primary), 0);
     lv_label_set_text(card_picker_title_, title.c_str());
     lv_obj_clear_flag(card_picker_title_, LV_OBJ_FLAG_HIDDEN);
 
@@ -708,7 +787,8 @@ bool IdleScreen::SetCardMenuPicker(const std::string& title,
             const bool is_act = (i == active_dot);
             lv_obj_set_size(card_picker_dots_[i], is_act ? 6 : 4, is_act ? 6 : 4);
             lv_obj_set_style_bg_color(card_picker_dots_[i],
-                lv_color_hex(is_act ? theme.accent : 0x475569), 0);
+                lv_color_hex(is_act ? (ui_pal.is_dark ? theme.accent : ui_pal.accent)
+                                    : (ui_pal.is_dark ? 0x475569 : ui_pal.back_border)), 0);
             lv_obj_clear_flag(card_picker_dots_[i], LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(card_picker_dots_[i], LV_OBJ_FLAG_HIDDEN);
@@ -726,25 +806,29 @@ bool IdleScreen::SetCardMenuPicker(const std::string& title,
         const bool selected = (idx == sel_idx);
 
         const uint32_t bg = item.is_back
-            ? (selected ? 0x334155 : 0x1E293B)
+            ? (ui_pal.is_dark ? (selected ? 0x334155 : 0x1E293B) : (selected ? ui_pal.back_sel_bg : ui_pal.back_bg))
             : (item.has_custom_colors
                 ? (selected ? item.sel_bg : item.bg)
                 : (selected ? theme.card_sel_bg : theme.card_bg));
         const uint32_t bd = item.is_back
-            ? (selected ? 0x94A3B8 : 0x334155)
+            ? (ui_pal.is_dark ? (selected ? 0x94A3B8 : 0x334155) : (selected ? ui_pal.card_sel_border : ui_pal.back_border))
             : (item.has_custom_colors
                 ? (selected ? item.sel_border : item.border)
                 : (selected ? theme.card_sel_border : theme.card_border));
         const uint32_t ic_col = item.is_back
-            ? 0xCBD5E1
+            ? (ui_pal.is_dark ? 0xCBD5E1 : ui_pal.text_secondary)
             : (item.has_custom_colors ? item.accent : theme.accent);
         const char* ic_txt = item.is_back
             ? MATERIAL_SYMBOLS_ARROW_BACK
             : (item.icon ? item.icon : MATERIAL_SYMBOLS_STAR);
+        const uint32_t txt_col = (ui_pal.is_dark || (is_theme_picker && !item.is_back))
+            ? 0xFFFFFF
+            : ui_pal.text_primary;
 
         lv_obj_set_style_bg_color(card_picker_cards_[i], lv_color_hex(bg), 0);
         lv_obj_set_style_border_color(card_picker_cards_[i], lv_color_hex(bd), 0);
         lv_obj_set_style_text_color(card_picker_icons_[i], lv_color_hex(ic_col), 0);
+        lv_obj_set_style_text_color(card_picker_labels_[i], lv_color_hex(txt_col), 0);
         lv_label_set_text(card_picker_icons_[i], ic_txt);
 
         lv_label_set_long_mode(
@@ -959,6 +1043,7 @@ void IdleScreen::CreateIdleScreenUI() {
     day_night_icon_img_ = lv_image_create(idle_container_);
     lv_image_set_src(day_night_icon_img_, &globy::kSunIcon);
     lv_obj_align(day_night_icon_img_, LV_ALIGN_TOP_MID, 0, 44);
+    StartDayNightIconAnim(day_night_icon_img_);
 
     greeting_label_ = lv_label_create(idle_container_);
     lv_obj_set_width(greeting_label_, 200);
@@ -1007,6 +1092,7 @@ void IdleScreen::CreateIdleScreenUI() {
     companion_mascot_img_ = lv_image_create(companion_card_);
     lv_image_set_src(companion_mascot_img_, &globy::kCompanionMascot);
     lv_obj_align(companion_mascot_img_, LV_ALIGN_LEFT_MID, 10, 0);
+    StartMascotAnim(companion_mascot_img_);
 
     companion_icon_lbl_ = lv_label_create(companion_card_);
     lv_obj_set_style_text_font(companion_icon_lbl_, &font_material_symbols_20_4, 0);
@@ -1388,8 +1474,8 @@ void IdleScreen::ApplyThemeStyles() {
 
     if (idle_container_ != nullptr) {
         lv_obj_set_style_bg_color(idle_container_, lv_color_hex(palette.bg_top), 0);
-        lv_obj_set_style_bg_grad_color(idle_container_, lv_color_hex(palette.bg_bottom), 0);
-        lv_obj_set_style_bg_grad_dir(idle_container_, is_dark ? LV_GRAD_DIR_NONE : LV_GRAD_DIR_VER, 0);
+        lv_obj_set_style_bg_grad_color(idle_container_, lv_color_hex(palette.bg_top), 0);
+        lv_obj_set_style_bg_grad_dir(idle_container_, LV_GRAD_DIR_NONE, 0);
     }
     if (wifi_icon_label_ != nullptr) {
         lv_obj_set_style_text_color(wifi_icon_label_, lv_color_hex(standby_secondary), 0);
@@ -1438,6 +1524,8 @@ void IdleScreen::ApplyThemeStyles() {
 void IdleScreen::DestroyIdleScreenUI() {
     if (idle_container_ != nullptr) {
         GlobyDisplayLock lock(host_);
+        if (day_night_icon_img_) StopDayNightIconAnim(day_night_icon_img_);
+        if (companion_mascot_img_) StopMascotAnim(companion_mascot_img_);
         // 删除容器会自动删除所有子对象
         lv_obj_del(idle_container_);
         idle_container_ = nullptr;
@@ -1520,10 +1608,16 @@ void IdleScreen::UpdateDisplay() {
             if (menu_stage_ != nullptr) lv_obj_add_flag(menu_stage_, LV_OBJ_FLAG_HIDDEN);
             if (menu_hint_label_ != nullptr) lv_obj_add_flag(menu_hint_label_, LV_OBJ_FLAG_HIDDEN);
             if (slogan_label_ != nullptr) lv_obj_add_flag(slogan_label_, LV_OBJ_FLAG_HIDDEN);
-            if (day_night_icon_img_) lv_obj_clear_flag(day_night_icon_img_, LV_OBJ_FLAG_HIDDEN);
+            if (day_night_icon_img_) {
+            lv_obj_clear_flag(day_night_icon_img_, LV_OBJ_FLAG_HIDDEN);
+            StartDayNightIconAnim(day_night_icon_img_);
+        }
             if (time_label_) lv_obj_clear_flag(time_label_, LV_OBJ_FLAG_HIDDEN);
             if (date_label_) lv_obj_clear_flag(date_label_, LV_OBJ_FLAG_HIDDEN);
-            if (companion_card_) lv_obj_clear_flag(companion_card_, LV_OBJ_FLAG_HIDDEN);
+            if (companion_card_) {
+            lv_obj_clear_flag(companion_card_, LV_OBJ_FLAG_HIDDEN);
+            if (last_companion_state_ <= 0) StartMascotAnim(companion_mascot_img_);
+        }
             if (greeting_label_ != nullptr) lv_obj_clear_flag(greeting_label_, LV_OBJ_FLAG_HIDDEN);
         }
     }

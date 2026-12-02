@@ -291,6 +291,7 @@ bool GlobyMenuController::RefreshMenuPickerDisplay() {
                     ic = kSettingIcons[i % 6];
                 }
             }
+            const auto& ui_pal = globy::GetGlobyUiPalette(idle_screen_ ? static_cast<int>(idle_screen_->GetTheme()) : 4);
             const auto& pal = kPalette[i % 6];
             IdleScreen::CardMenuItem item;
             item.label = std::move(lbl);
@@ -312,6 +313,13 @@ bool GlobyMenuController::RefreshMenuPickerDisplay() {
                     item.border = tp.bd;
                     item.sel_border = tp.sel_bd;
                     item.accent = tp.accent;
+                } else if (!ui_pal.is_dark) {
+                    item.has_custom_colors = true;
+                    item.bg = ui_pal.card_bg;
+                    item.sel_bg = ui_pal.card_sel_bg;
+                    item.border = ui_pal.card_border;
+                    item.sel_border = ui_pal.card_sel_border;
+                    item.accent = ui_pal.accent;
                 } else {
                     item.has_custom_colors = true;
                     item.bg = pal.bg;

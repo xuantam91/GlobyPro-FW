@@ -1348,12 +1348,15 @@ void GlobyLearn::CreateUi() {
         ? static_cast<const lv_font_t*>(icon_font_ptr)
         : (large_icon_font_ptr ? static_cast<const lv_font_t*>(large_icon_font_ptr) : &lv_font_montserrat_20);
 
+    const int theme_id = host_->GetSettingsInt("idle_screen", "theme", 1);
+    const auto& ui_pal = globy::GetGlobyUiPalette(theme_id);
+
     overlay_ = lv_obj_create(lv_screen_active());
     lv_obj_set_size(overlay_, w, h);
     lv_obj_set_pos(overlay_, 0, 0);
-    lv_obj_set_style_bg_color(overlay_, lv_color_hex(0x101D32), 0);
-    lv_obj_set_style_bg_grad_color(overlay_, lv_color_hex(0x182B49), 0);
-    lv_obj_set_style_bg_grad_dir(overlay_, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_color(overlay_, lv_color_hex(ui_pal.is_dark ? 0x101D32 : ui_pal.bg_top), 0);
+    lv_obj_set_style_bg_grad_color(overlay_, lv_color_hex(ui_pal.is_dark ? 0x182B49 : ui_pal.bg_top), 0);
+    lv_obj_set_style_bg_grad_dir(overlay_, ui_pal.is_dark ? LV_GRAD_DIR_VER : LV_GRAD_DIR_NONE, 0);
     lv_obj_set_style_bg_opa(overlay_, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(overlay_, 0, 0);
     lv_obj_set_style_radius(overlay_, 0, 0);
@@ -1364,7 +1367,7 @@ void GlobyLearn::CreateUi() {
     lv_obj_set_width(header_label_, 110);
     lv_label_set_long_mode(header_label_, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_font(header_label_, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(header_label_, lv_color_hex(0xF2F5FC), 0);
+    lv_obj_set_style_text_color(header_label_, lv_color_hex(ui_pal.is_dark ? 0xF2F5FC : ui_pal.text_primary), 0);
     lv_obj_align(header_label_, LV_ALIGN_TOP_LEFT, 22, 20);
 
     badge_label_ = lv_label_create(overlay_);
@@ -1372,16 +1375,16 @@ void GlobyLearn::CreateUi() {
     lv_label_set_long_mode(badge_label_, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(badge_label_, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_style_text_font(badge_label_, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(badge_label_, lv_color_hex(0xFBBF24), 0);
+    lv_obj_set_style_text_color(badge_label_, lv_color_hex(ui_pal.is_dark ? 0xFBBF24 : ui_pal.accent), 0);
     lv_obj_align(badge_label_, LV_ALIGN_TOP_RIGHT, -22, 23);
 
     card_ = lv_obj_create(overlay_);
     lv_obj_set_size(card_, w - 36, h - 108);
     lv_obj_align(card_, LV_ALIGN_TOP_MID, 0, 50);
-    lv_obj_set_style_bg_color(card_, lv_color_hex(0x1A2D4D), 0);
+    lv_obj_set_style_bg_color(card_, lv_color_hex(ui_pal.is_dark ? 0x1A2D4D : ui_pal.card_bg), 0);
     lv_obj_set_style_bg_opa(card_, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(card_, 1, 0);
-    lv_obj_set_style_border_color(card_, lv_color_hex(0x2E4A75), 0);
+    lv_obj_set_style_border_color(card_, lv_color_hex(ui_pal.is_dark ? 0x2E4A75 : ui_pal.card_border), 0);
     lv_obj_set_style_radius(card_, 20, 0);
     lv_obj_set_style_pad_all(card_, 10, 0);
     lv_obj_set_style_pad_row(card_, 4, 0);
@@ -1391,7 +1394,7 @@ void GlobyLearn::CreateUi() {
 
     icon_circle_ = lv_obj_create(card_);
     lv_obj_set_size(icon_circle_, 40, 40);
-    lv_obj_set_style_bg_color(icon_circle_, lv_color_hex(0x234B82), 0);
+    lv_obj_set_style_bg_color(icon_circle_, lv_color_hex(ui_pal.is_dark ? 0x234B82 : ui_pal.card_sel_bg), 0);
     lv_obj_set_style_border_width(icon_circle_, 0, 0);
     lv_obj_set_style_radius(icon_circle_, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_pad_all(icon_circle_, 0, 0);
@@ -1399,7 +1402,7 @@ void GlobyLearn::CreateUi() {
 
     hero_icon_label_ = lv_label_create(icon_circle_);
     lv_obj_set_style_text_font(hero_icon_label_, hero_icon_font, 0);
-    lv_obj_set_style_text_color(hero_icon_label_, lv_color_hex(0x60A5FA), 0);
+    lv_obj_set_style_text_color(hero_icon_label_, lv_color_hex(ui_pal.is_dark ? 0x60A5FA : ui_pal.accent), 0);
     lv_obj_center(hero_icon_label_);
 
     scroll_box_ = lv_obj_create(card_);
@@ -1427,7 +1430,7 @@ void GlobyLearn::CreateUi() {
     lv_obj_set_width(main_title_label_, LV_PCT(100));
     lv_obj_set_style_text_align(main_title_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(main_title_label_, text_font, 0);
-    lv_obj_set_style_text_color(main_title_label_, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_text_color(main_title_label_, lv_color_hex(ui_pal.is_dark ? 0xFFFFFF : ui_pal.text_primary), 0);
     lv_label_set_long_mode(main_title_label_, LV_LABEL_LONG_DOT);
     lv_obj_set_style_anim_duration(main_title_label_, 9000, 0);
 
@@ -1435,7 +1438,7 @@ void GlobyLearn::CreateUi() {
     lv_obj_set_width(ipa_label_, LV_PCT(100));
     lv_obj_set_style_text_align(ipa_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(ipa_label_, text_font, 0);
-    lv_obj_set_style_text_color(ipa_label_, lv_color_hex(0x93C5FD), 0);
+    lv_obj_set_style_text_color(ipa_label_, lv_color_hex(ui_pal.is_dark ? 0x93C5FD : ui_pal.accent), 0);
     lv_label_set_long_mode(ipa_label_, LV_LABEL_LONG_CLIP);
     lv_obj_add_flag(ipa_label_, LV_OBJ_FLAG_HIDDEN);
 
@@ -1443,7 +1446,7 @@ void GlobyLearn::CreateUi() {
     lv_obj_set_width(sub_label_, LV_PCT(100));
     lv_obj_set_style_text_align(sub_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(sub_label_, text_font, 0);
-    lv_obj_set_style_text_color(sub_label_, lv_color_hex(0xCBD5E1), 0);
+    lv_obj_set_style_text_color(sub_label_, lv_color_hex(ui_pal.is_dark ? 0xCBD5E1 : ui_pal.text_secondary), 0);
     lv_label_set_long_mode(sub_label_, LV_LABEL_LONG_DOT);
     lv_obj_set_style_anim_duration(sub_label_, 9000, 0);
 
@@ -1458,7 +1461,7 @@ void GlobyLearn::CreateUi() {
 
     status_pill_ = lv_obj_create(card_);
     lv_obj_set_size(status_pill_, LV_PCT(100), 28);
-    lv_obj_set_style_bg_color(status_pill_, lv_color_hex(0x397CD0), 0);
+    lv_obj_set_style_bg_color(status_pill_, lv_color_hex(ui_pal.is_dark ? 0x397CD0 : ui_pal.accent), 0);
     lv_obj_set_style_border_width(status_pill_, 0, 0);
     lv_obj_set_style_radius(status_pill_, 15, 0);
     lv_obj_set_style_pad_all(status_pill_, 0, 0);
@@ -1472,7 +1475,7 @@ void GlobyLearn::CreateUi() {
     hint_label_ = lv_label_create(overlay_);
     lv_obj_set_width(hint_label_, w - 48);
     lv_obj_set_style_text_font(hint_label_, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(hint_label_, lv_color_hex(0x7C97BC), 0);
+    lv_obj_set_style_text_color(hint_label_, lv_color_hex(ui_pal.is_dark ? 0x7C97BC : ui_pal.text_secondary), 0);
     lv_obj_set_style_text_align(hint_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(hint_label_, LV_ALIGN_BOTTOM_MID, 0, -28);
 

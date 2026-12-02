@@ -157,4 +157,37 @@ struct IGlobyHost {
                                  GlobyMcpHandler handler) = 0;
 };
 
+struct GlobyUiPalette {
+    bool is_dark;
+    uint32_t bg_top;
+    uint32_t bg_bottom;
+    uint32_t card_bg;
+    uint32_t card_border;
+    uint32_t card_sel_bg;
+    uint32_t card_sel_border;
+    uint32_t back_bg;
+    uint32_t back_sel_bg;
+    uint32_t back_border;
+    uint32_t text_primary;
+    uint32_t text_secondary;
+    uint32_t accent;
+};
+
+inline const GlobyUiPalette& GetGlobyUiPalette(int theme_id) {
+    static constexpr GlobyUiPalette kPalettes[5] = {
+        // 0: Candy Pink
+        {false, 0xFFB5C8, 0xFF9AB7, 0xFFF5F8, 0xF3C1D3, 0xFFE2EC, 0xBE3468, 0xF7EDF1, 0xEAD4DE, 0xD9B6C5, 0x4A2538, 0x7D4F66, 0xBE3468},
+        // 1: Sunny Orange
+        {false, 0xFFD39F, 0xFFB067, 0xFFF8F0, 0xF0C69B, 0xFFEAD2, 0xC2590A, 0xF7EFE6, 0xEBDACA, 0xD9BEAA, 0x432818, 0x7F5539, 0xC2590A},
+        // 2: Pastel Blue
+        {false, 0x9EC5E6, 0x7CA6C9, 0xF4FAFF, 0xB4D3EE, 0xDCEEFF, 0x1D5FA7, 0xEBF2F7, 0xD5E3EF, 0xB8CCDE, 0x1A324D, 0x486581, 0x1D5FA7},
+        // 3: Butter Yellow
+        {false, 0xFCE89B, 0xE6C35C, 0xFFFDF5, 0xEBD382, 0xFFF2BE, 0x9A6700, 0xF7F3E3, 0xEBE1C3, 0xD6C8A0, 0x3E2F1B, 0x756043, 0x9A6700},
+        // 4: Dark Premium
+        {true,  0x11243B, 0x11243B, 0x1D344D, 0x294E6B, 0x294E6B, 0x79D2FF, 0x1E293B, 0x334155, 0x334155, 0xF1F5F9, 0x94A3B8, 0x79D2FF},
+    };
+    if (theme_id < 0 || theme_id > 4) return kPalettes[1];
+    return kPalettes[theme_id];
+}
+
 } // namespace globy

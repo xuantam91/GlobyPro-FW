@@ -1009,6 +1009,8 @@ void GlobyFocus::UpdateUi() {
     if (!host_->LockDisplay(200)) return;
 
     const FocusModeTheme& theme = GetFocusTheme(mode_);
+    const int theme_id = host_->GetSettingsInt("idle_screen", "theme", 1);
+    const auto& ui_pal = globy::GetGlobyUiPalette(theme_id);
 
     // Hide all view groups first, then reveal active group
     lv_obj_add_flag(mode_title_, LV_OBJ_FLAG_HIDDEN);
@@ -1028,17 +1030,22 @@ void GlobyFocus::UpdateUi() {
     lv_obj_add_flag(complete_box_, LV_OBJ_FLAG_HIDDEN);
 
     if (state_ == State::ModeSelect) {
-        uint32_t bg_col = (menu_cursor_ == 3) ? kAlarmTheme.bg : (menu_cursor_ == 4 ? 0x182232 : theme.bg);
+        uint32_t bg_col = ui_pal.is_dark
+            ? ((menu_cursor_ == 3) ? kAlarmTheme.bg : (menu_cursor_ == 4 ? 0x182232 : theme.bg))
+            : ui_pal.bg_top;
         lv_obj_set_style_bg_color(overlay_, lv_color_hex(bg_col), 0);
+        lv_obj_set_style_text_color(mode_title_, lv_color_hex(ui_pal.is_dark ? 0xFFFFFF : ui_pal.text_primary), 0);
         lv_obj_clear_flag(mode_title_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(mode_box_, LV_OBJ_FLAG_HIDDEN);
         const int active_dot = (menu_cursor_ == 0) ? 0 : ((menu_cursor_ == 4) ? 2 : 1);
-        const uint32_t dot_accent = (menu_cursor_ == 3) ? kAlarmTheme.accent : (menu_cursor_ == 4 ? 0x94A3B8 : theme.ring_progress);
+        const uint32_t dot_accent = ui_pal.is_dark
+            ? ((menu_cursor_ == 3) ? kAlarmTheme.accent : (menu_cursor_ == 4 ? 0x94A3B8 : theme.ring_progress))
+            : ui_pal.accent;
         for (int i = 0; i < 3; ++i) {
             if (!mode_dots_[i]) continue;
             const bool is_act = (i == active_dot);
             lv_obj_set_size(mode_dots_[i], is_act ? 6 : 4, is_act ? 6 : 4);
-            lv_obj_set_style_bg_color(mode_dots_[i], lv_color_hex(is_act ? dot_accent : 0x475569), 0);
+            lv_obj_set_style_bg_color(mode_dots_[i], lv_color_hex(is_act ? dot_accent : (ui_pal.is_dark ? 0x475569 : ui_pal.back_border)), 0);
             lv_obj_clear_flag(mode_dots_[i], LV_OBJ_FLAG_HIDDEN);
         }
         int start = std::clamp(menu_cursor_ - 1, 0, 2); // 5 items, 3 visible
@@ -1046,17 +1053,28 @@ void GlobyFocus::UpdateUi() {
             int idx = start + i;
             const bool is_alarm = (idx == 3);
             const bool is_back = (idx == 4);
-            uint32_t c_sel_bg = is_back ? 0x334155 : (is_alarm ? kAlarmTheme.header_pill : GetFocusTheme(static_cast<FocusMode>(idx)).header_pill);
-            uint32_t c_idle_bg = is_back ? 0x1E293B : (is_alarm ? kAlarmTheme.secondary_bg : GetFocusTheme(static_cast<FocusMode>(idx)).secondary_bg);
-            uint32_t c_sel_bd = is_back ? 0x94A3B8 : (is_alarm ? kAlarmTheme.accent : GetFocusTheme(static_cast<FocusMode>(idx)).ring_progress);
-            uint32_t c_idle_bd = is_back ? 0x334155 : (is_alarm ? kAlarmTheme.track : GetFocusTheme(static_cast<FocusMode>(idx)).ring_track);
-            uint32_t ic_col = is_back ? 0xCBD5E1 : (is_alarm ? kAlarmTheme.accent : GetFocusTheme(static_cast<FocusMode>(idx)).ring_progress);
+            uint32_t c_sel_bg = ui_pal.is_dark
+                ? (is_back ? 0x334155 : (is_alarm ? kAlarmTheme.header_pill : GetFocusTheme(static_cast<FocusMode>(idx)).header_pill))
+                : (is_back ? ui_pal.back_sel_bg : ui_pal.card_sel_bg);
+            uint32_t c_idle_bg = ui_pal.is_dark
+                ? (is_back ? 0x1E293B : (is_alarm ? kAlarmTheme.secondary_bg : GetFocusTheme(static_cast<FocusMode>(idx)).secondary_bg))
+                : (is_back ? ui_pal.back_bg : ui_pal.card_bg);
+            uint32_t c_sel_bd = ui_pal.is_dark
+                ? (is_back ? 0x94A3B8 : (is_alarm ? kAlarmTheme.accent : GetFocusTheme(static_cast<FocusMode>(idx)).ring_progress))
+                : ui_pal.card_sel_border;
+            uint32_t c_idle_bd = ui_pal.is_dark
+                ? (is_back ? 0x334155 : (is_alarm ? kAlarmTheme.track : GetFocusTheme(static_cast<FocusMode>(idx)).ring_track))
+                : (is_back ? ui_pal.back_border : ui_pal.card_border);
+            uint32_t ic_col = ui_pal.is_dark
+                ? (is_back ? 0xCBD5E1 : (is_alarm ? kAlarmTheme.accent : GetFocusTheme(static_cast<FocusMode>(idx)).ring_progress))
+                : (is_back ? ui_pal.text_secondary : ui_pal.accent);
             const char* ic_txt = is_back ? MATERIAL_SYMBOLS_ARROW_BACK : (is_alarm ? MATERIAL_SYMBOLS_ALARM : ModeIcon(static_cast<FocusMode>(idx)));
             const char* lbl_txt = is_back ? "Back" : (is_alarm ? "Daily Alarm" : GetFocusTheme(static_cast<FocusMode>(idx)).name);
             const bool sel = (idx == menu_cursor_);
             lv_obj_set_style_border_color(mode_cards_[i], lv_color_hex(sel ? c_sel_bd : c_idle_bd), 0);
             lv_obj_set_style_bg_color(mode_cards_[i], lv_color_hex(sel ? c_sel_bg : c_idle_bg), 0);
             lv_obj_set_style_text_color(mode_card_icons_[i], lv_color_hex(ic_col), 0);
+            lv_obj_set_style_text_color(mode_card_labels_[i], lv_color_hex(ui_pal.is_dark ? 0xFFFFFF : ui_pal.text_primary), 0);
             lv_label_set_text(mode_card_icons_[i], ic_txt);
             lv_obj_set_width(mode_card_labels_[i], 132);
             lv_label_set_long_mode(mode_card_labels_[i], sel ? LV_LABEL_LONG_SCROLL_CIRCULAR : LV_LABEL_LONG_DOT);
@@ -1069,9 +1087,10 @@ void GlobyFocus::UpdateUi() {
             }
         }
     } else if (state_ == State::AlarmList) {
-        lv_obj_set_style_bg_color(overlay_, lv_color_hex(kAlarmTheme.bg), 0);
+        lv_obj_set_style_bg_color(overlay_, lv_color_hex(ui_pal.is_dark ? kAlarmTheme.bg : ui_pal.bg_top), 0);
         lv_obj_clear_flag(header_pill_, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_style_bg_color(header_pill_, lv_color_hex(kAlarmTheme.header_pill), 0);
+        lv_obj_set_style_bg_color(header_pill_, lv_color_hex(ui_pal.is_dark ? kAlarmTheme.header_pill : ui_pal.card_sel_bg), 0);
+        lv_obj_set_style_text_color(header_label_, lv_color_hex(ui_pal.is_dark ? 0xFFFFFF : ui_pal.text_primary), 0);
         lv_label_set_text(header_label_, "Daily Alarm");
         lv_obj_clear_flag(alarm_box_, LV_OBJ_FLAG_HIDDEN);
         const int total_alarm = kDailyAlarmPresetCount + 1;
@@ -1080,7 +1099,7 @@ void GlobyFocus::UpdateUi() {
             if (!mode_dots_[i]) continue;
             const bool is_act = (i == active_dot);
             lv_obj_set_size(mode_dots_[i], is_act ? 6 : 4, is_act ? 6 : 4);
-            lv_obj_set_style_bg_color(mode_dots_[i], lv_color_hex(is_act ? kAlarmTheme.accent : 0x475569), 0);
+            lv_obj_set_style_bg_color(mode_dots_[i], lv_color_hex(is_act ? (ui_pal.is_dark ? kAlarmTheme.accent : ui_pal.accent) : (ui_pal.is_dark ? 0x475569 : ui_pal.back_border)), 0);
             lv_obj_clear_flag(mode_dots_[i], LV_OBJ_FLAG_HIDDEN);
         }
 
@@ -1090,18 +1109,20 @@ void GlobyFocus::UpdateUi() {
             const bool sel = (idx == alarm_cursor_);
             if (idx >= kDailyAlarmPresetCount) {
                 lv_obj_set_style_border_color(alarm_rows_[i],
-                    lv_color_hex(sel ? 0x94A3B8 : 0x334155), 0);
+                    lv_color_hex(ui_pal.is_dark ? (sel ? 0x94A3B8 : 0x334155) : (sel ? ui_pal.card_sel_border : ui_pal.back_border)), 0);
                 lv_obj_set_style_bg_color(alarm_rows_[i],
-                    lv_color_hex(sel ? 0x334155 : 0x1E293B), 0);
+                    lv_color_hex(ui_pal.is_dark ? (sel ? 0x334155 : 0x1E293B) : (sel ? ui_pal.back_sel_bg : ui_pal.back_bg)), 0);
+                lv_obj_set_style_text_color(alarm_row_names_[i], lv_color_hex(ui_pal.is_dark ? 0xFFFFFF : ui_pal.text_primary), 0);
                 lv_label_set_text(alarm_row_names_[i], "Back");
                 lv_label_set_text(alarm_row_times_[i], "<");
-                lv_obj_set_style_text_color(alarm_row_times_[i], lv_color_hex(0xCBD5E1), 0);
+                lv_obj_set_style_text_color(alarm_row_times_[i], lv_color_hex(ui_pal.is_dark ? 0xCBD5E1 : ui_pal.text_secondary), 0);
             } else {
                 const auto& p = kDailyAlarmPresets[idx];
                 lv_obj_set_style_border_color(alarm_rows_[i],
-                    lv_color_hex(sel ? kAlarmTheme.accent : kAlarmTheme.track), 0);
+                    lv_color_hex(ui_pal.is_dark ? (sel ? kAlarmTheme.accent : kAlarmTheme.track) : (sel ? ui_pal.card_sel_border : ui_pal.card_border)), 0);
                 lv_obj_set_style_bg_color(alarm_rows_[i],
-                    lv_color_hex(sel ? kAlarmTheme.header_pill : kAlarmTheme.secondary_bg), 0);
+                    lv_color_hex(ui_pal.is_dark ? (sel ? kAlarmTheme.header_pill : kAlarmTheme.secondary_bg) : (sel ? ui_pal.card_sel_bg : ui_pal.card_bg)), 0);
+                lv_obj_set_style_text_color(alarm_row_names_[i], lv_color_hex(ui_pal.is_dark ? 0xFFFFFF : ui_pal.text_primary), 0);
                 lv_label_set_text(alarm_row_names_[i], p.label);
 
                 int h = 0, m = 0;
@@ -1110,10 +1131,10 @@ void GlobyFocus::UpdateUi() {
                     char tbuf[12];
                     snprintf(tbuf, sizeof(tbuf), "%02d:%02d", h, m);
                     lv_label_set_text(alarm_row_times_[i], tbuf);
-                    lv_obj_set_style_text_color(alarm_row_times_[i], lv_color_hex(kAlarmTheme.accent), 0);
+                    lv_obj_set_style_text_color(alarm_row_times_[i], lv_color_hex(ui_pal.is_dark ? kAlarmTheme.accent : ui_pal.accent), 0);
                 } else {
                     lv_label_set_text(alarm_row_times_[i], "Off");
-                    lv_obj_set_style_text_color(alarm_row_times_[i], lv_color_hex(kAlarmTheme.text_secondary), 0);
+                    lv_obj_set_style_text_color(alarm_row_times_[i], lv_color_hex(ui_pal.is_dark ? kAlarmTheme.text_secondary : ui_pal.text_secondary), 0);
                 }
             }
         }
