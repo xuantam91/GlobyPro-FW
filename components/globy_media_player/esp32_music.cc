@@ -175,10 +175,13 @@ bool Esp32Music::Download(const std::string& song_name, const std::string& artis
 {
     ESP_LOGI(TAG, "Searching for: %s (artist: %s)", song_name.c_str(), artist_name.c_str());
 
-    last_downloaded_data_.clear();
-    title_name_.clear();
-    artist_name_.clear();
-    current_song_name_ = song_name;
+    {
+        std::lock_guard<std::mutex> lock(meta_mutex_);
+        last_downloaded_data_.clear();
+        title_name_.clear();
+        artist_name_.clear();
+        current_song_name_ = song_name;
+    }
 
     std::string base_url = GetCheckMusicServerUrl();
     std::string full_url = base_url + "/stream_pcm?song=" +
@@ -232,10 +235,13 @@ bool Esp32Music::Download(const std::string& song_name, const std::string& artis
     cJSON* j_duration = cJSON_GetObjectItem(root, "duration");
     cJSON* j_thumb    = cJSON_GetObjectItem(root, "thumbnail");
 
-    if (cJSON_IsString(j_artist)) artist_name_ = j_artist->valuestring;
-    if (cJSON_IsString(j_title))  title_name_  = j_title->valuestring;
-    thumbnail_url_ = (cJSON_IsString(j_thumb) && j_thumb->valuestring) ? j_thumb->valuestring : "";
-    ++track_revision_;
+    {
+        std::lock_guard<std::mutex> lock(meta_mutex_);
+        if (cJSON_IsString(j_artist)) artist_name_ = j_artist->valuestring;
+        if (cJSON_IsString(j_title))  title_name_  = j_title->valuestring;
+        thumbnail_url_ = (cJSON_IsString(j_thumb) && j_thumb->valuestring) ? j_thumb->valuestring : "";
+        ++track_revision_;
+    }
     if (cJSON_IsNumber(j_duration)) {
         duration_ms_ = static_cast<int64_t>(j_duration->valuedouble * 1000);
         ESP_LOGI(TAG, "Duration from API: %lld ms", duration_ms_);
@@ -314,17 +320,20 @@ bool Esp32Music::PlayDirectUrl(const std::string& audio_url, const std::string& 
     }
 
     std::string base_url = GetCheckMusicServerUrl();
-    if (audio_url.find("http://") == 0 || audio_url.find("https://") == 0) {
-        current_music_url_ = audio_url;
-    } else {
-        current_music_url_ = base_url + (audio_url[0] == '/' ? "" : "/") + audio_url;
-    }
+    {
+        std::lock_guard<std::mutex> lock(meta_mutex_);
+        if (audio_url.find("http://") == 0 || audio_url.find("https://") == 0) {
+            current_music_url_ = audio_url;
+        } else {
+            current_music_url_ = base_url + (audio_url[0] == '/' ? "" : "/") + audio_url;
+        }
 
-    title_name_ = title;
-    artist_name_ = artist;
-    current_song_name_ = title;
-    thumbnail_url_ = thumbnail;
-    ++track_revision_;
+        title_name_ = title;
+        artist_name_ = artist;
+        current_song_name_ = title;
+        thumbnail_url_ = thumbnail;
+        ++track_revision_;
+    }
     duration_ms_ = duration_sec > 0 ? static_cast<int64_t>(duration_sec) * 1000 : 0;
     bitrate_kbps_ = 0;
     song_name_displayed_ = false;
@@ -502,7 +511,10 @@ void Esp32Music::StartCastPoller()
 void Esp32Music::StopCastPoller()
 {
     cast_poller_running_ = false;
-    for (int i = 0; i < 20 && cast_task_handle_ != nullptr; ++i) {
+    if (cast_task_handle_) {
+        xTaskNotifyGive(cast_task_handle_);
+    }
+    for (int i = 0; i < 40 && cast_task_handle_ != nullptr; ++i) {
         vTaskDelay(pdMS_TO_TICKS(50));
     }
 }
@@ -523,7 +535,7 @@ void Esp32Music::CastPollLoop()
     if (board_name.empty()) board_name = "Globy-ESP32";
 
     while (cast_poller_running_.load()) {
-        vTaskDelay(pdMS_TO_TICKS(4000));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(4000));
         if (!cast_poller_running_.load()) break;
 
         if (!host_ || !host_->IsDeviceIdle()) continue;
@@ -634,9 +646,15 @@ bool Esp32Music::StopStreaming()
     lyric_mgr_.Stop();
     bool ok = StopStream();
 
-    title_name_.clear();
-    artist_name_.clear();
-    current_song_name_.clear();
+    {
+        std::lock_guard<std::mutex> lock(meta_mutex_);
+        title_name_.clear();
+        artist_name_.clear();
+        current_song_name_.clear();
+        std::string().swap(last_downloaded_data_);
+        std::string().swap(thumbnail_url_);
+        std::string().swap(current_music_url_);
+    }
     return ok;
 }
 
@@ -723,11 +741,13 @@ std::string Esp32Music::GetCheckMusicServerUrl()
 
 std::string Esp32Music::GetTitle() const
 {
+    std::lock_guard<std::mutex> lock(meta_mutex_);
     if (!title_name_.empty()) return title_name_;
     return current_song_name_;
 }
 
 std::string Esp32Music::GetArtist() const
 {
+    std::lock_guard<std::mutex> lock(meta_mutex_);
     return artist_name_;
 }

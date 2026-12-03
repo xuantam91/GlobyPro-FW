@@ -128,16 +128,16 @@ ThemePalette GetThemePalette(IdleScreen::Theme theme) {
     }
 
     return {
-        .bg_top = 0xFFB5C8,
-        .bg_bottom = 0xFF9AB7,
+        .bg_top = 0xF4B8BA,
+        .bg_bottom = 0xF4B8BA,
         .logo = 0xFFFFFF,
-        .slogan = 0xFFF4FA,
-        .card_bg = 0xFFFFFF,
-        .card_border = 0xFFD3E2,
-        .time_text = 0xF06292,
-        .weekday_chip_bg = 0xF06292,
+        .slogan = 0xFFF6F6,
+        .card_bg = 0xFFF8F8,
+        .card_border = 0xEEA8AE,
+        .time_text = 0xC44560,
+        .weekday_chip_bg = 0xD25570,
         .date_chip_bg = 0x4FC3F7,
-        .greeting_text = 0xFFF4FA,
+        .greeting_text = 0xFFF6F6,
         .greeting_name = 0xFFFFFF,
     };
 }
@@ -1392,7 +1392,7 @@ void IdleScreen::UpdateMainMenuStyles() {
         0x9D174D  // Setting
     };
     static const char* kBaseLabels[6] = {
-        "AI Talk", "Music", "Online", "Radio", "Clock", "Setting"
+        "AI Talk", "Music", "Learn", "Radio", "Clock", "Setting"
     };
     for (int i = 0; i < 6; ++i) {
         if (menu_rows_[i] == nullptr) {
@@ -1438,10 +1438,10 @@ void IdleScreen::ApplyThemeStyles() {
     const bool is_dark = (current_theme_ == Theme::Dark);
 
     // Refined Scandinavian luxury ink & translucent card colors
-    uint32_t standby_primary = 0x4A2538;
-    uint32_t standby_secondary = 0x7D4F66;
+    uint32_t standby_primary = 0x4E262B;
+    uint32_t standby_secondary = 0x7D4A52;
     uint32_t sun_color = 0xD97706;
-    uint32_t moon_color = 0x8A3B5E;
+    uint32_t moon_color = 0x8F3D4E;
     uint32_t card_tint = 0xFFFFFF;
     lv_opa_t card_opa = LV_OPA_30;
 
@@ -1694,7 +1694,19 @@ void IdleScreen::UpdateDisplay() {
         const bool show_wake_hint = (wake_cycle >= 45);
         std::string comp_sub = show_wake_hint ? "Say \"Hi Telly\" to wake me          " : "Ready to chat";
 
-        if (host_ && host_->IsOfflineMode()) {
+        auto& focus = globy::GlobyFocus::GetInstance();
+        const auto focus_st = focus.GetState();
+        if (focus_st == globy::GlobyFocus::State::Running || focus_st == globy::GlobyFocus::State::Paused) {
+            comp_state = 3;
+            const auto& ftheme = globy::GetFocusTheme(focus.GetMode());
+            comp_title = ftheme.name;
+            const int rem = std::max(0, focus.GetRemainingSeconds());
+            char f_buf[32];
+            snprintf(f_buf, sizeof(f_buf), "%02d:%02d %s",
+                     rem / 60, rem % 60,
+                     (focus_st == globy::GlobyFocus::State::Paused) ? "paused" : "left");
+            comp_sub = f_buf;
+        } else if (host_ && host_->IsOfflineMode()) {
             comp_state = 1;
             comp_title = "Wi-Fi offline";
             comp_sub = "Offline mode";
@@ -1724,7 +1736,7 @@ void IdleScreen::UpdateDisplay() {
             lv_label_set_long_mode(companion_sub_lbl_, scroll_sub ? LV_LABEL_LONG_SCROLL_CIRCULAR : LV_LABEL_LONG_DOT);
             lv_obj_set_style_anim_duration(companion_sub_lbl_, scroll_sub ? 7000 : 0, 0);
             lv_label_set_text(companion_sub_lbl_, comp_sub.c_str());
-            if (comp_state == 0) {
+            if (comp_state == 0 || comp_state == 3) {
                 if (companion_icon_lbl_) lv_obj_add_flag(companion_icon_lbl_, LV_OBJ_FLAG_HIDDEN);
                 if (companion_mascot_img_) lv_obj_clear_flag(companion_mascot_img_, LV_OBJ_FLAG_HIDDEN);
             } else {

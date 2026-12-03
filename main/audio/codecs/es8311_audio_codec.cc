@@ -47,12 +47,24 @@ Es8311AudioCodec::Es8311AudioCodec(void* i2c_master_handle, i2c_port_t i2c_port,
     es8311_cfg.ctrl_if = ctrl_if_;
     es8311_cfg.gpio_if = gpio_if_;
     es8311_cfg.codec_mode = ESP_CODEC_DEV_WORK_MODE_BOTH;
-    es8311_cfg.pa_pin = pa_pin;
+    // Manage PA GPIO solely in Es8311AudioCodec::SetPaEnabled() so input-only mode keeps PA off.
+    es8311_cfg.pa_pin = GPIO_NUM_NC;
     es8311_cfg.use_mclk = use_mclk;
     es8311_cfg.hw_gain.pa_voltage = 5.0;
     es8311_cfg.hw_gain.codec_dac_voltage = 3.3;
     es8311_cfg.pa_reverted = pa_inverted_;
     codec_if_ = es8311_codec_new(&es8311_cfg);
+
+    if (pa_pin_ != GPIO_NUM_NC) {
+        gpio_config_t pa_conf = {};
+        pa_conf.pin_bit_mask = (1ULL << pa_pin_);
+        pa_conf.mode = GPIO_MODE_OUTPUT;
+        pa_conf.pull_up_en = GPIO_PULLUP_DISABLE;
+        pa_conf.pull_down_en = GPIO_PULLDOWN_DISABLE;
+        pa_conf.intr_type = GPIO_INTR_DISABLE;
+        gpio_config(&pa_conf);
+        gpio_set_level(pa_pin_, pa_inverted_ ? 1 : 0);
+    }
 
     if (codec_if_ == nullptr) {
         ESP_LOGE(TAG, "Failed to create Es8311AudioCodec");
@@ -106,10 +118,17 @@ void Es8311AudioCodec::UpdateDeviceState() {
         esp_codec_dev_delete(dev_);
         dev_ = nullptr;
     }
-    if (pa_pin_ != GPIO_NUM_NC) {
-        int level = output_enabled_ ? 1 : 0;
-        gpio_set_level(pa_pin_, pa_inverted_ ? !level : level);
+    SetPaEnabled(output_enabled_);
+}
+
+void Es8311AudioCodec::SetPaEnabled(bool enable) {
+    std::lock_guard<std::mutex> lock(pa_mutex_);
+    if (pa_pin_ == GPIO_NUM_NC || pa_enabled_.load() == enable) {
+        return;
     }
+    pa_enabled_.store(enable);
+    int level = enable ? 1 : 0;
+    gpio_set_level(pa_pin_, pa_inverted_ ? !level : level);
 }
 
 void Es8311AudioCodec::CreateDuplexChannels(gpio_num_t mclk, gpio_num_t bclk, gpio_num_t ws, gpio_num_t dout, gpio_num_t din) {
@@ -180,6 +199,17 @@ void Es8311AudioCodec::SetOutputVolume(int volume) {
 
 void Es8311AudioCodec::EnableInput(bool enable) {
     std::lock_guard<std::mutex> lock(data_if_mutex_);
+    if (pa_pin_ != GPIO_NUM_NC) {
+        gpio_config_t pa_conf = {};
+        pa_conf.pin_bit_mask = (1ULL << pa_pin_);
+        pa_conf.mode = GPIO_MODE_OUTPUT;
+        pa_conf.pull_up_en = GPIO_PULLUP_DISABLE;
+        pa_conf.pull_down_en = GPIO_PULLDOWN_DISABLE;
+        pa_conf.intr_type = GPIO_INTR_DISABLE;
+        gpio_config(&pa_conf);
+        gpio_set_level(pa_pin_, pa_inverted_ ? 1 : 0);
+    }
+
     if (codec_if_ == nullptr) {
         return;
     }
@@ -192,6 +222,17 @@ void Es8311AudioCodec::EnableInput(bool enable) {
 
 void Es8311AudioCodec::EnableOutput(bool enable) {
     std::lock_guard<std::mutex> lock(data_if_mutex_);
+    if (pa_pin_ != GPIO_NUM_NC) {
+        gpio_config_t pa_conf = {};
+        pa_conf.pin_bit_mask = (1ULL << pa_pin_);
+        pa_conf.mode = GPIO_MODE_OUTPUT;
+        pa_conf.pull_up_en = GPIO_PULLUP_DISABLE;
+        pa_conf.pull_down_en = GPIO_PULLDOWN_DISABLE;
+        pa_conf.intr_type = GPIO_INTR_DISABLE;
+        gpio_config(&pa_conf);
+        gpio_set_level(pa_pin_, pa_inverted_ ? 1 : 0);
+    }
+
     if (codec_if_ == nullptr) {
         return;
     }
@@ -211,6 +252,8 @@ int Es8311AudioCodec::Read(int16_t* dest, int samples) {
 
 int Es8311AudioCodec::Write(const int16_t* data, int samples) {
     if (output_enabled_) {
+        last_write_time_us_.store(esp_timer_get_time());
+        SetPaEnabled(true);
         ESP_ERROR_CHECK_WITHOUT_ABORT(esp_codec_dev_write(dev_, (void*)data, samples * sizeof(int16_t)));
     }
     return samples;

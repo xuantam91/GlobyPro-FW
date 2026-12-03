@@ -122,7 +122,40 @@ bool SpectrumRenderer::CreateCanvas(lv_obj_t* parent) {
 // DestroyCanvas — release LVGL object + pixel buffer
 // ---------------------------------------------------------------------------
 
+void SpectrumRenderer::SetStripBackground(const uint16_t* rgb565, int width, int height) {
+    if (!rgb565 || width <= 0 || height <= 0) {
+        ClearStripBackground();
+        return;
+    }
+    const size_t bytes = static_cast<size_t>(width) * height * sizeof(uint16_t);
+    if (!strip_bg_ || strip_bg_w_ != width || strip_bg_h_ != height) {
+        if (strip_bg_) {
+            heap_caps_free(strip_bg_);
+            strip_bg_ = nullptr;
+        }
+        strip_bg_ = static_cast<uint16_t*>(heap_caps_malloc(bytes, MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM));
+        if (!strip_bg_) {
+            strip_bg_w_ = 0;
+            strip_bg_h_ = 0;
+            return;
+        }
+        strip_bg_w_ = width;
+        strip_bg_h_ = height;
+    }
+    memcpy(strip_bg_, rgb565, bytes);
+}
+
+void SpectrumRenderer::ClearStripBackground() {
+    if (strip_bg_) {
+        heap_caps_free(strip_bg_);
+        strip_bg_ = nullptr;
+    }
+    strip_bg_w_ = 0;
+    strip_bg_h_ = 0;
+}
+
 void SpectrumRenderer::DestroyCanvas() {
+    ClearStripBackground();
     if (canvas_) {
         lv_obj_del(canvas_);
         canvas_ = nullptr;
@@ -201,7 +234,12 @@ void SpectrumRenderer::Render(const float* power_spectrum, int spectrum_size) {
     } else {
         uint16_t* dst = static_cast<uint16_t*>(canvas_buffer_);
         const int strip_y0 = std::max(0, h - bar_max_h - 4);
-        std::fill_n(dst + strip_y0 * w, (h - strip_y0) * w, COLOR_BG_DARK);
+        const int strip_h = h - strip_y0;
+        if (strip_bg_ && strip_bg_w_ == w && strip_bg_h_ == strip_h) {
+            memcpy(dst + strip_y0 * w, strip_bg_, static_cast<size_t>(w) * strip_h * sizeof(uint16_t));
+        } else {
+            std::fill_n(dst + strip_y0 * w, strip_h * w, COLOR_BG_DARK);
+        }
 
         // Minimal Globy Green (#1ED760) centered pill waveform (raised ~14px above bottom bezel)
         const int y_center = h - (bar_max_h / 2) - 14;

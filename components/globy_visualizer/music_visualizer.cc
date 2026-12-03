@@ -20,7 +20,7 @@ static const char* TAG = "MusicVisualizer";
 
 static constexpr uint32_t kTitleScrollMs        = 22000;
 static constexpr int      kVisualizerStripH     = 86;
-static constexpr size_t   kMaxThumbJpegBytes    = 64 * 1024;
+static constexpr size_t   kMaxThumbJpegBytes    = 256 * 1024;
 static constexpr const char* kThumbProxyBase    = "http://globy-music-api.xuantam91.workers.dev/proxy_thumb?url=";
 
 // Theme palette
@@ -167,12 +167,17 @@ void MusicVisualizer::Stop() {
         DestroyMusicUI();
         if (overlay_cb_) overlay_cb_(false);
         lvgl_port_unlock();
+    } else {
+        if (overlay_cb_) overlay_cb_(false);
     }
 
-    if (spectrum_mgr_) {
-        spectrum_mgr_->Stop();
+    {
+        std::lock_guard<std::mutex> audio_lock(audio_mutex_);
+        if (spectrum_mgr_) {
+            spectrum_mgr_->Stop();
+        }
+        spectrum_mgr_.reset();
     }
-    spectrum_mgr_.reset();
 
     if (thumb_buf_) {
         heap_caps_free(thumb_buf_);
@@ -187,6 +192,7 @@ void MusicVisualizer::Stop() {
 }
 
 bool MusicVisualizer::IsRunning() const {
+    std::lock_guard<std::mutex> audio_lock(audio_mutex_);
     return spectrum_mgr_ && spectrum_mgr_->IsRunning();
 }
 
@@ -195,17 +201,20 @@ bool MusicVisualizer::IsRunning() const {
 // ===================================================================
 
 int16_t* MusicVisualizer::AllocateAudioBuffer(size_t sample_count) {
+    std::lock_guard<std::mutex> audio_lock(audio_mutex_);
     if (!spectrum_mgr_) return nullptr;
     return spectrum_mgr_->AllocateAudioBuffer(sample_count);
 }
 
 void MusicVisualizer::FeedAudioData(const int16_t* data, size_t sample_count) {
+    std::lock_guard<std::mutex> audio_lock(audio_mutex_);
     if (spectrum_mgr_) {
         spectrum_mgr_->FeedAudioData(data, sample_count);
     }
 }
 
 void MusicVisualizer::ReleaseAudioBuffer() {
+    std::lock_guard<std::mutex> audio_lock(audio_mutex_);
     if (spectrum_mgr_) {
         spectrum_mgr_->ReleaseAudioBuffer();
     }
@@ -542,9 +551,24 @@ void MusicVisualizer::ApplyDefaultArtwork() {
         return;
     }
 
-    const size_t expected_sz = static_cast<size_t>(bg_w_) * bg_h_ * 2;
-    if (default_thumb_cache_ && default_thumb_size_ == expected_sz) {
-        memcpy(thumb_buf_, default_thumb_cache_, expected_sz);
+    const int full_h = std::max(bg_h_, config_.canvas_height);
+    const size_t top_sz = static_cast<size_t>(bg_w_) * bg_h_ * 2;
+    const size_t full_sz = static_cast<size_t>(bg_w_) * full_h * 2;
+    auto apply_strip = [&](const uint16_t* full_buf) {
+        if (spectrum_mgr_ && spectrum_mgr_->GetRenderer()) {
+            const int bar_max_h = spectrum_mgr_->GetConfig().GetBarMaxHeight();
+            const int strip_y0 = std::max(0, full_h - bar_max_h - 4);
+            const int strip_h = full_h - strip_y0;
+            if (strip_h > 0) {
+                spectrum_mgr_->GetRenderer()->SetStripBackground(
+                    full_buf + strip_y0 * bg_w_, bg_w_, strip_h);
+            }
+        }
+    };
+
+    if (default_thumb_cache_ && default_thumb_size_ == full_sz) {
+        memcpy(thumb_buf_, default_thumb_cache_, top_sz);
+        apply_strip(reinterpret_cast<const uint16_t*>(default_thumb_cache_));
         lv_image_set_src(bg_img_, &thumb_dsc_);
         lv_obj_remove_flag(bg_img_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_invalidate(bg_img_);
@@ -570,36 +594,43 @@ void MusicVisualizer::ApplyDefaultArtwork() {
                 if (raw_rgb) {
                     io.outbuf = raw_rgb;
                     if (jpeg_dec_process(dec, &io) == JPEG_ERR_OK) {
-                        const uint16_t* src16 = reinterpret_cast<const uint16_t*>(raw_rgb);
-                        uint16_t* dst16 = reinterpret_cast<uint16_t*>(thumb_buf_);
-                        const int sw = hdr.width;
-                        const int sh = hdr.height;
-                        if (sw == bg_w_ && sh == bg_h_) {
-                            memcpy(dst16, src16, static_cast<size_t>(bg_w_) * bg_h_ * 2);
-                        } else {
-                            for (int y = 0; y < bg_h_; ++y) {
-                                int sy = (y * sh) / bg_h_;
-                                const uint16_t* srow = src16 + sy * sw;
-                                uint16_t* drow = dst16 + y * bg_w_;
-                                for (int x = 0; x < bg_w_; ++x) {
-                                    drow[x] = srow[(x * sw) / bg_w_];
+                        uint16_t* full_buf = static_cast<uint16_t*>(
+                            heap_caps_malloc(full_sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+                        if (full_buf) {
+                            const uint16_t* src16 = reinterpret_cast<const uint16_t*>(raw_rgb);
+                            const int sw = hdr.width;
+                            const int sh = hdr.height;
+                            if (sw == bg_w_ && sh == full_h) {
+                                memcpy(full_buf, src16, full_sz);
+                            } else {
+                                int crop_w = sw, crop_h = sh;
+                                if (sw * full_h > sh * bg_w_) {
+                                    crop_h = sh;
+                                    crop_w = std::max(1, (sh * bg_w_) / full_h);
+                                } else {
+                                    crop_w = sw;
+                                    crop_h = std::max(1, (sw * full_h) / bg_w_);
+                                }
+                                const int ox = std::max(0, (sw - crop_w) / 2);
+                                const int oy = std::max(0, (sh - crop_h) / 2);
+                                for (int y = 0; y < full_h; ++y) {
+                                    int sy = oy + (y * crop_h) / full_h;
+                                    const uint16_t* srow = src16 + sy * sw;
+                                    uint16_t* drow = full_buf + y * bg_w_;
+                                    for (int x = 0; x < bg_w_; ++x) {
+                                        drow[x] = srow[ox + (x * crop_w) / bg_w_];
+                                    }
                                 }
                             }
-                        }
-                        // Ensure bottom rows match SpectrumRenderer COLOR_BG_DARK (0x0882) with no seam
-                        const int fade_start = std::max(0, bg_h_ - 8);
-                        std::fill_n(dst16 + fade_start * bg_w_, (bg_h_ - fade_start) * bg_w_,
-                                    static_cast<uint16_t>(0x0882));
-                        if (!default_thumb_cache_) {
-                            size_t cache_sz = static_cast<size_t>(bg_w_) * bg_h_ * 2;
-                            default_thumb_cache_ = static_cast<uint8_t*>(
-                                heap_caps_malloc(cache_sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+                            memcpy(thumb_buf_, full_buf, top_sz);
+                            apply_strip(full_buf);
                             if (default_thumb_cache_) {
-                                memcpy(default_thumb_cache_, dst16, cache_sz);
-                                default_thumb_size_ = cache_sz;
+                                heap_caps_free(default_thumb_cache_);
                             }
+                            default_thumb_cache_ = reinterpret_cast<uint8_t*>(full_buf);
+                            default_thumb_size_ = full_sz;
+                            decoded = true;
                         }
-                        decoded = true;
                     }
                     heap_caps_free(raw_rgb);
                 }
@@ -663,31 +694,50 @@ void MusicVisualizer::ThumbTaskLoop() {
         if (!jpg_buf) continue;
 
         size_t jpg_len = 0;
+        int64_t content_len = -1;
         esp_http_client_config_t cfg = {};
         cfg.url = fetch_url.c_str();
         cfg.method = HTTP_METHOD_GET;
-        cfg.timeout_ms = 5000;
-        cfg.buffer_size = 1024;
+        cfg.timeout_ms = 10000;
+        cfg.buffer_size = 4096;
         cfg.buffer_size_tx = 512;
+        cfg.max_redirection_count = 3;
 
         esp_http_client_handle_t client = esp_http_client_init(&cfg);
         int http_status = 0;
         if (client) {
             if (esp_http_client_open(client, 0) == ESP_OK) {
-                esp_http_client_fetch_headers(client);
+                content_len = esp_http_client_fetch_headers(client);
                 http_status = esp_http_client_get_status_code(client);
                 if (http_status == 200) {
-                    int rlen = 0;
-                    while (jpg_len < kMaxThumbJpegBytes &&
-                           (rlen = esp_http_client_read(client, reinterpret_cast<char*>(jpg_buf) + jpg_len,
-                                                        kMaxThumbJpegBytes - jpg_len)) > 0) {
-                        jpg_len += rlen;
-                        if (rev != active_rev_.load()) break;
+                    int eagain_retries = 0;
+                    while (jpg_len < kMaxThumbJpegBytes) {
+                        int rlen = esp_http_client_read(
+                            client,
+                            reinterpret_cast<char*>(jpg_buf) + jpg_len,
+                            kMaxThumbJpegBytes - jpg_len);
+                        if (rlen > 0) {
+                            jpg_len += rlen;
+                            eagain_retries = 0;
+                            if (rev != active_rev_.load()) break;
+                        } else if (rlen == -ESP_ERR_HTTP_EAGAIN && eagain_retries < 5) {
+                            ++eagain_retries;
+                            vTaskDelay(pdMS_TO_TICKS(50));
+                        } else {
+                            break;
+                        }
                     }
                 }
             }
             esp_http_client_close(client);
             esp_http_client_cleanup(client);
+        }
+
+        if (content_len > 0 && static_cast<int64_t>(jpg_len) < content_len) {
+            ESP_LOGW(TAG, "Thumb truncated: got %zu / %lld bytes (rev=%lu)",
+                     jpg_len, (long long)content_len, (unsigned long)rev);
+            heap_caps_free(jpg_buf);
+            continue;
         }
 
         if (jpg_len < 16 || jpg_buf[0] != 0xFF || jpg_buf[1] != 0xD8 || rev != active_rev_.load()) {
@@ -716,21 +766,31 @@ void MusicVisualizer::ThumbTaskLoop() {
                         io.outbuf = raw_rgb;
                         if (jpeg_dec_process(dec, &io) == JPEG_ERR_OK && rev == active_rev_.load()) {
                             // Direct 1:1 / bilinear sampling from decoded raw_rgb (no 96x96 downscale -> razor sharp!)
-                            uint16_t* dst16 = static_cast<uint16_t*>(heap_caps_malloc(bg_w_ * bg_h_ * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+                            const int full_h = std::max(bg_h_, config_.canvas_height);
+                            uint16_t* dst16 = static_cast<uint16_t*>(heap_caps_malloc(bg_w_ * full_h * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
 
                             if (dst16) {
                                 const uint16_t* src16 = reinterpret_cast<const uint16_t*>(raw_rgb);
                                 const int sw = hdr.width;
                                 const int sh = hdr.height;
-                                const int side = std::min(sw, sh);
-                                const int ox = (sw - side) / 2;
-                                const int oy = (sh - side) / 2;
+                                // Aspect-preserving cover crop matching bg_w_ : full_h (no stretching)
+                                int crop_w = sw;
+                                int crop_h = sh;
+                                if (sw * full_h > sh * bg_w_) {
+                                    crop_h = sh;
+                                    crop_w = std::max(1, (sh * bg_w_) / full_h);
+                                } else {
+                                    crop_w = sw;
+                                    crop_h = std::max(1, (sw * full_h) / bg_w_);
+                                }
+                                const int ox = std::max(0, (sw - crop_w) / 2);
+                                const int oy = std::max(0, (sh - crop_h) / 2);
 
                                 // Sample average luma of upper half to adaptively tame very bright covers
                                 uint32_t luma_sum = 0;
                                 uint32_t luma_cnt = 0;
-                                for (int sy = oy; sy < oy + side / 2; sy += 8) {
-                                    for (int sx = ox; sx < ox + side; sx += 8) {
+                                for (int sy = oy; sy < oy + crop_h / 2; sy += 8) {
+                                    for (int sx = ox; sx < ox + crop_w; sx += 8) {
                                         uint16_t p = src16[sy * sw + sx];
                                         int r8 = ((p >> 11) & 0x1F) << 3;
                                         int g8 = ((p >> 5)  & 0x3F) << 2;
@@ -748,8 +808,8 @@ void MusicVisualizer::ThumbTaskLoop() {
                                 constexpr int kBaseB = 0x13 >> 3;
                                 const int sb_h = std::max(28, config_.status_bar_h);
 
-                                for (int y = 0; y < bg_h_; ++y) {
-                                    float fy = static_cast<float>(y) / static_cast<float>(std::max(1, bg_h_ - 1));
+                                for (int y = 0; y < full_h; ++y) {
+                                    float fy = static_cast<float>(y) / static_cast<float>(std::max(1, full_h - 1));
                                     float alpha;
                                     if (y < sb_h) {
                                         // Top status bar scrim: subtle dark gradient (0.38 -> 0.62) for readable Wi-Fi/clock/battery
@@ -757,21 +817,21 @@ void MusicVisualizer::ThumbTaskLoop() {
                                         alpha = 0.38f + 0.24f * t;
                                     } else if (fy < 0.38f) {
                                         // Clear artwork showcase window between status bar and title
-                                        alpha = 0.68f;
+                                        alpha = 0.72f;
                                     } else {
-                                        // Smoothly darken behind Title, Artist, Progress & Controls into #101413
+                                        // Smoothly darken behind controls & spectrum while keeping artwork visible to bottom
                                         float t = (fy - 0.38f) / 0.62f;
-                                        alpha = std::max(0.04f, 0.68f * (1.0f - t * 1.35f));
+                                        alpha = std::max(0.28f, 0.72f * (1.0f - t * 0.65f));
                                     }
                                     alpha *= bright_scale;
 
-                                    int sy_fp = oy * 256 + (y * (side - 1) * 256) / std::max(1, bg_h_ - 1);
+                                    int sy_fp = oy * 256 + (y * (crop_h - 1) * 256) / std::max(1, full_h - 1);
                                     int y0 = std::min(sh - 1, sy_fp >> 8);
                                     int y1 = std::min(sh - 1, y0 + 1);
                                     int wy = sy_fp & 0xFF;
 
                                     for (int x = 0; x < bg_w_; ++x) {
-                                        int sx_fp = ox * 256 + (x * (side - 1) * 256) / std::max(1, bg_w_ - 1);
+                                        int sx_fp = ox * 256 + (x * (crop_w - 1) * 256) / std::max(1, bg_w_ - 1);
                                         int x0 = std::min(sw - 1, sx_fp >> 8);
                                         int x1 = std::min(sw - 1, x0 + 1);
                                         int wx = sx_fp & 0xFF;
@@ -801,6 +861,15 @@ void MusicVisualizer::ThumbTaskLoop() {
                                 if (rev == active_rev_.load() && thumb_running_.load() && lvgl_port_lock(1000)) {
                                     if (thumb_buf_ && bg_img_ && lv_obj_is_valid(bg_img_)) {
                                         memcpy(thumb_buf_, dst16, bg_w_ * bg_h_ * 2);
+                                        if (spectrum_mgr_ && spectrum_mgr_->GetRenderer()) {
+                                            const int bar_max_h = spectrum_mgr_->GetConfig().GetBarMaxHeight();
+                                            const int strip_y0 = std::max(0, full_h - bar_max_h - 4);
+                                            const int strip_h = full_h - strip_y0;
+                                            if (strip_h > 0) {
+                                                spectrum_mgr_->GetRenderer()->SetStripBackground(
+                                                    dst16 + strip_y0 * bg_w_, bg_w_, strip_h);
+                                            }
+                                        }
                                         lv_image_set_src(bg_img_, &thumb_dsc_);
                                         lv_obj_remove_flag(bg_img_, LV_OBJ_FLAG_HIDDEN);
                                         lv_obj_invalidate(bg_img_);

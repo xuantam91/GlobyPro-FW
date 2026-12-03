@@ -181,6 +181,7 @@ private:
     FontProvider      font_provider_;
 
     // ─── Spectrum engine ──────────────────────────────────────────
+    mutable std::mutex audio_mutex_;
     std::unique_ptr<spectrum::SpectrumManager> spectrum_mgr_;
 
     // ─── Config ───────────────────────────────────────────────────

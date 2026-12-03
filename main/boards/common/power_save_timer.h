@@ -38,6 +38,7 @@ private:
     bool is_wake_word_running_ = false;
     bool shutdown_requested_ = false;
     int ticks_ = 0;
+    int settings_poll_ticks_ = 0;
     int cpu_max_freq_;
     int default_seconds_to_sleep_;
     int default_seconds_to_shutdown_;

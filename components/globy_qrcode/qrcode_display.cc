@@ -59,8 +59,6 @@ QRCodeDisplay::~QRCodeDisplay() {
 
 bool QRCodeDisplay::Show(const std::string& url, const std::string& display_text) {
     if (url.empty()) return false;
-    current_url_ = url;
-    displayed_ = false;
 
     // Use a local flag to capture whether the callback succeeded
     bool render_ok = false;
@@ -76,12 +74,13 @@ bool QRCodeDisplay::Show(const std::string& url, const std::string& display_text
     // Since esp_qrcode_config only has a function pointer (no user_data),
     // store the text temporarily in a static for the callback to pick up.
     static std::string s_display_text;
-    s_display_text = text_copy;
 
     if (!lvgl_port_lock(3000)) {
         ESP_LOGE(TAG, "Failed to acquire LVGL lock for Show");
         return false;
     }
+    current_url_ = url;
+    s_display_text = text_copy;
 
     // Patch the callback to use the stored text.
     // esp_qrcode_generate() invokes this callback synchronously.
@@ -267,6 +266,14 @@ void QRCodeDisplay::RenderColor(const uint8_t* qrcode,
         pill_title = "GLOBY Learn";
         accent_hex = 0x34D399;
         main_line = "Scan to Link";
+        if (text && text[0]) {
+            std::string all(text);
+            auto split_pos = all.find('\n');
+            std::string first_line = (split_pos != std::string::npos) ? all.substr(0, split_pos) : all;
+            if (!first_line.empty()) {
+                main_line = first_line;
+            }
+        }
         sub_line = "learn.globy.tech";
     } else if (text && text[0]) {
         std::string all(text);

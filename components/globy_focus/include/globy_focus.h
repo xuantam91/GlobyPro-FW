@@ -41,6 +41,7 @@ public:
     bool IsOverlayVisible() const { return overlay_visible_; }
 
     // Timer actions (compatible with MCP tool & external callers)
+    void SelectMode(FocusMode mode);
     bool Start(int minutes = 0, const std::string& label = "");
     bool Pause();
     bool Resume();
@@ -60,6 +61,7 @@ public:
 
     // Status & stats
     State GetState() const { return state_; }
+    FocusMode GetMode() const { return mode_; }
     int GetRemainingSeconds() const { return remaining_sec_; }
     int GetTotalSeconds() const { return total_sec_; }
     int GetCompletedSessions() const { return sessions_today_; }
@@ -78,7 +80,6 @@ private:
     void LoadStats();
     void SaveStats();
     void CheckDailyReset();
-    void SelectMode(FocusMode mode);
     void ConfirmExitOrCancel();
     void LoadAlarmEditorForPreset(int preset_idx);
     bool SaveCurrentAlarm();
@@ -107,7 +108,11 @@ private:
     int total_sec_ = 25 * 60;
     int remaining_sec_ = 25 * 60;
     int64_t end_time_us_ = 0;
+    int64_t completed_deadline_us_ = 0;
     bool completion_fired_ = false;
+    bool halfway_alert_fired_ = false;
+    bool five_min_alert_fired_ = false;
+    bool one_min_alert_fired_ = false;
     std::string session_label_ = "Study Time";
 
     // Daily stats (persisted in NVS only on completion / reset)

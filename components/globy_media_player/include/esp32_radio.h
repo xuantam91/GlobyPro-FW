@@ -13,6 +13,7 @@
 #include <vector>
 #include <map>
 #include <atomic>
+#include <mutex>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
@@ -69,7 +70,10 @@ public:
     std::vector<std::string> GetStationList() const override;
 
     bool IsPlaying() const override        { return AudioStreamPlayer::IsPlaying(); }
-    std::string GetCurrentStation() const override { return current_station_name_; }
+    std::string GetCurrentStation() const override {
+        std::lock_guard<std::mutex> lock(station_mutex_);
+        return current_station_name_;
+    }
 
     size_t GetBufferSize() const override  { return AudioStreamPlayer::GetBufferSize(); }
     bool IsDownloading() const override    { return AudioStreamPlayer::IsDownloading(); }
@@ -108,6 +112,7 @@ private:
     AudioDecoderType GuessDecoderType(const std::string& url) const;
 
     /* ---- State ---- */
+    mutable std::mutex station_mutex_;
     std::string current_station_name_;
     std::string current_station_url_;
     std::string current_station_key_;

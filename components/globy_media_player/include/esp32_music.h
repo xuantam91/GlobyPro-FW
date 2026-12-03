@@ -14,6 +14,7 @@
 
 #include <string>
 #include <atomic>
+#include <mutex>
 
 #include "audio_stream_player.h"
 #include "lyric_manager.h"
@@ -91,7 +92,10 @@ public:
     /* ---- Metadata getters (for BuildMusicInfo) ---- */
     std::string GetTitle() const;
     std::string GetArtist() const;
-    std::string GetThumbnailUrl() const { return thumbnail_url_; }
+    std::string GetThumbnailUrl() const {
+        std::lock_guard<std::mutex> lock(meta_mutex_);
+        return thumbnail_url_;
+    }
     uint32_t    GetTrackRevision() const { return track_revision_; }
     int64_t     GetPositionMs() const  { return AudioStreamPlayer::GetPlayTimeMs(); }
     int64_t     GetDurationMs() const  { return duration_ms_; }
@@ -119,6 +123,7 @@ private:
                                           const std::string& query);
 
     /* ---- State ---- */
+    mutable std::mutex meta_mutex_;
     std::string last_downloaded_data_;
     std::string current_music_url_;
     std::string artist_name_;

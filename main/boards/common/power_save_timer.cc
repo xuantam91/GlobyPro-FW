@@ -99,8 +99,10 @@ void PowerSaveTimer::OnShutdownRequest(std::function<void()> callback) {
 }
 
 void PowerSaveTimer::PowerSaveCheck() {
-    // Pick up sleep timer changes saved through the web config without a reboot.
-    ApplySettings();
+    // Poll NVS settings every 30s instead of every 1s to avoid flash/mutex overhead in esp_timer.
+    if (settings_poll_ticks_++ % 30 == 0) {
+        ApplySettings();
+    }
 
     if (seconds_to_sleep_ == -1 && seconds_to_shutdown_ == -1) {
         // Continue polling settings, but enabling a step must start a fresh idle cycle.

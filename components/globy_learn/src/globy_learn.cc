@@ -9,9 +9,11 @@
 #include <esp_heap_caps.h>
 #include <esp_http_client.h>
 #include <esp_log.h>
+#include <esp_random.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdio>
 
@@ -52,36 +54,219 @@ void GlobyLearn::Initialize(IGlobyHost* host) {
 }
 
 void GlobyLearn::SeedOfflineDefaults() {
+    struct RawVocab {
+        const char* word;
+        const char* ipa;
+        const char* pos;
+        const char* meaning_vi;
+        const char* example;
+        const char* example_vi;
+    };
+    struct RawTopic {
+        const char* id;
+        const char* title;
+        const char* level;
+        const char* opening;
+        const char* p1;
+        const char* p2;
+        const char* p3;
+        const char* closing;
+        const char* prompt;
+        const char* q1;
+        const char* q2;
+        const char* q3;
+    };
+
+    static constexpr std::array<RawVocab, 30> kVocabPool = {{
+        {"apple", "/ˈæp.əl/", "noun", "Quả táo", "I eat a red apple every morning.", "Tôi ăn một quả táo đỏ mỗi sáng."},
+        {"friend", "/frend/", "noun", "Bạn bè", "Globy is my best learning friend.", "Globy là người bạn học tập tốt nhất của tôi."},
+        {"smile", "/smaɪl/", "verb", "Cười tươi", "Smile and say hello to everyone!", "Hãy mỉm cười và chào mọi người!"},
+        {"learn", "/lɜːrn/", "verb", "Học tập", "Little learners have big futures!", "Những bạn nhỏ ham học có tương lai lớn!"},
+        {"star", "/stɑːr/", "noun", "Ngôi sao", "You earned a gold star today!", "Hôm nay bạn đã đạt được một ngôi sao vàng!"},
+        {"adventure", "/ədˈven.tʃər/", "noun", "Cuộc phiêu lưu", "Reading a book is a fun adventure.", "Đọc sách là một cuộc phiêu lưu thú vị."},
+        {"brave", "/breɪv/", "adj", "Dũng cảm", "Be brave when you speak English!", "Hãy dũng cảm khi nói tiếng Anh nhé!"},
+        {"cloud", "/klaʊd/", "noun", "Đám mây", "Look at the white clouds in the sky.", "Hãy nhìn những đám mây trắng trên bầu trời."},
+        {"curious", "/ˈkjʊə.ri.əs/", "adj", "Tò mò, ham hiểu biết", "Curious kids ask great questions.", "Trẻ em ham hiểu biết luôn đặt câu hỏi hay."},
+        {"dolphin", "/ˈdɒl.fɪn/", "noun", "Cá heo", "A dolphin can jump high above the waves.", "Cá heo có thể nhảy cao trên mặt sóng."},
+        {"energy", "/ˈen.ə.dʒi/", "noun", "Năng lượng", "Fruit gives us energy to play and study.", "Trái cây cho chúng ta năng lượng để vui chơi và học."},
+        {"forest", "/ˈfɒr.ɪst/", "noun", "Khu rừng", "Many birds sing in the green forest.", "Nhiều loài chim hót trong khu rừng xanh."},
+        {"gentle", "/ˈdʒen.təl/", "adj", "Dịu dàng, nhẹ nhàng", "Be gentle with little animals.", "Hãy nhẹ nhàng với các loài vật nhỏ."},
+        {"habitat", "/ˈhæb.ɪ.tæt/", "noun", "Môi trường sống", "The ocean is a habitat for sea turtles.", "Đại dương là môi trường sống của rùa biển."},
+        {"imagine", "/ɪˈmædʒ.ɪn/", "verb", "Tưởng tượng", "Imagine flying to the moon in a rocket!", "Hãy tưởng tượng bay lên mặt trăng bằng tên lửa!"},
+        {"journey", "/ˈdʒɜː.ni/", "noun", "Hành trình", "Every day is a new learning journey.", "Mỗi ngày là một hành trình học tập mới."},
+        {"kindness", "/ˈkaɪnd.nəs/", "noun", "Lòng tốt", "Sharing toys shows kindness to friends.", "Chia sẻ đồ chơi thể hiện lòng tốt với bạn bè."},
+        {"library", "/ˈlaɪ.brər.i/", "noun", "Thư viện", "We read picture books in the library.", "Chúng tôi đọc sách tranh ở thư viện."},
+        {"morning", "/ˈmɔː.nɪŋ/", "noun", "Buổi sáng", "I brush my teeth every morning.", "Tôi đánh răng mỗi buổi sáng."},
+        {"nature", "/ˈneɪ.tʃər/", "noun", "Thiên nhiên", "Trees and flowers make nature beautiful.", "Cây cối và hoa làm thiên nhiên thêm đẹp."},
+        {"ocean", "/ˈəʊ.ʃən/", "noun", "Đại dương", "The blue ocean is very deep and wide.", "Đại dương xanh rất sâu và rộng lớn."},
+        {"planet", "/ˈplæn.ɪt/", "noun", "Hành tinh", "Earth is our wonderful green planet.", "Trái Đất là hành tinh xanh tuyệt vời của chúng ta."},
+        {"question", "/ˈkwes.tʃən/", "noun", "Câu hỏi", "Raise your hand if you have a question.", "Hãy giơ tay nếu bạn có câu hỏi."},
+        {"rainbow", "/ˈreɪn.bəʊ/", "noun", "Cầu vồng", "A colorful rainbow appears after the rain.", "Cầu vồng rực rỡ xuất hiện sau cơn mưa."},
+        {"science", "/ˈsaɪ.əns/", "noun", "Khoa học", "Science helps us understand how things work.", "Khoa học giúp ta hiểu mọi vật hoạt động thế nào."},
+        {"treasure", "/ˈtreʒ.ər/", "noun", "Kho báu", "Good books are a real treasure.", "Sách hay là một kho báu thực sự."},
+        {"umbrella", "/ʌmˈbrel.ə/", "noun", "Cái ô, dù", "Take an umbrella when it rains.", "Hãy mang theo ô khi trời mưa."},
+        {"village", "/ˈvɪl.ɪdʒ/", "noun", "Ngôi làng", "My grandparents live in a quiet village.", "Ông bà tôi sống ở một ngôi làng yên bình."},
+        {"wonder", "/ˈwʌn.dər/", "noun", "Điều kỳ diệu", "The night sky is full of wonder.", "Bầu trời đêm chứa đầy điều kỳ diệu."},
+        {"harmony", "/ˈhɑː.mə.ni/", "noun", "Sự hòa hợp", "People and nature can live in harmony.", "Con người và thiên nhiên có thể sống hòa hợp."},
+    }};
+
+    static constexpr std::array<RawTopic, 24> kTopicsPool = {{
+        {"off_1", "Introduce Yourself", "A1", "Hello everyone! Today I want to tell you about myself.",
+         "My name is ... and I live in Vietnam.", "My favorite hobby is reading and listening to music.",
+         "I practice English with Globy every day!", "Thank you for listening to me!",
+         "Introduce yourself in 3-4 simple sentences.", "What is your name?", "How old are you?", "What hobby do you like?"},
+        {"off_2", "My Favorite Animal", "A1", "Hi friends! Let's talk about my favorite animal.",
+         "I really love cute dogs and playful cats.", "They have soft fur and bright eyes.",
+         "I like feeding them and playing together.", "Animals make our world so happy!",
+         "Describe your favorite animal and why you like it.", "What animal do you love most?", "What color is it?", "What does it like to eat?"},
+        {"off_3", "My Best Friend", "A1", "Hello! Today I am talking about my best friend.",
+         "We go to the same school and sit near each other.", "We love playing games and drawing pictures.",
+         "My friend is very kind and always helps me.", "I am lucky to have such a great friend!",
+         "Talk about your best friend at school.", "Who is your best friend?", "What do you do together?", "Why is your friend special?"},
+        {"off_4", "My Happy Family", "A1", "Good day everyone! I love my family very much.",
+         "There are four people in my family.", "On weekends, we cook and watch movies together.",
+         "My parents always encourage me to learn.", "Family is the warmest place in the world!",
+         "Share about your family members.", "How many people are in your family?", "What do you do together?", "Who cooks the best food?"},
+        {"off_5", "My School Day", "A1", "Hello! Let me share about my day at school.",
+         "In the morning, I pack my bag and walk to class.", "My favorite subject is English because it is fun.",
+         "At break time, I play with my classmates.", "I always learn something new at school!",
+         "Describe what you do on a normal school day.", "What time do you go to school?", "What is your favorite subject?", "What do you do at break time?"},
+        {"off_6", "My Favorite Food", "A1", "Hi everyone! Today's topic is yummy food!",
+         "My favorite dish is warm noodle soup.", "I also love sweet fruits like mango and banana.",
+         "Healthy food helps me grow strong and tall.", "What delicious food do you like today?",
+         "Talk about your favorite meal or fruit.", "What food do you like best?", "Who makes it for you?", "What fruit do you eat every day?"},
+        {"off_7", "A Rainy Day", "A1", "Hello friends! Listen to the rain outside.",
+         "When it rains, the trees look fresh and green.", "I stay inside, drink warm milk, and read books.",
+         "Sometimes a bright rainbow appears afterwards.", "Rainy days can be cozy and peaceful!",
+         "Tell us what you like doing on a rainy day.", "Do you like rainy days?", "What do you wear in the rain?", "What do you do indoors?"},
+        {"off_8", "My Dream Job", "A2", "Hi everyone! When I grow up, I have a big dream.",
+         "I want to be an astronaut or a scientist.", "I want to explore space and help people on Earth.",
+         "Studying English and science will help me reach my goal.", "Dream big and work hard every day!",
+         "Share what job you want in the future.", "What do you want to be?", "Why do you like that job?", "How can you prepare for it?"},
+        {"off_9", "Morning Routine", "A1", "Good morning! Here is how I start my day.",
+         "I wake up early, brush my teeth, and wash my face.", "Then I eat a healthy breakfast with my family.",
+         "After that, I feel ready and full of energy.", "A good morning makes a wonderful day!",
+         "Describe your morning routine before school.", "What time do you wake up?", "What do you eat for breakfast?", "How do you feel in the morning?"},
+        {"off_10", "My Favorite Season", "A1", "Hello! My favorite season of the year is spring.",
+         "The weather is cool, sunny, and full of flowers.", "Birds sing happily in the green parks.",
+         "I love riding my bicycle outside in spring.", "Every season brings its own special joy!",
+         "Talk about your favorite season and weather.", "Which season do you like best?", "What is the weather like?", "What outdoor activity do you do?"},
+        {"off_11", "Space Adventure", "A2", "Hi explorers! Let's imagine a trip to space.",
+         "Our planet Earth looks like a blue marble from above.", "We can visit the Moon and count shining stars.",
+         "Astronauts float gently inside their spaceship.", "Space is full of amazing mysteries!",
+         "Imagine you are an astronaut visiting space.", "Would you like to visit the Moon?", "What would you see in space?", "What color is Earth from space?"},
+        {"off_12", "Ocean Animals", "A2", "Hello everyone! Welcome under the deep blue sea.",
+         "Friendly dolphins, colorful fish, and sea turtles live there.", "Coral reefs look like underwater gardens.",
+         "We must keep the ocean clean so animals stay safe.", "Let's protect our oceans together!",
+         "Talk about sea creatures living in the ocean.", "Name two ocean animals.", "What do coral reefs look like?", "How can we keep the ocean clean?"},
+        {"off_13", "My Favorite Toy", "A1", "Hi friends! Let me show you my favorite toy.",
+         "It is a cool robot that can light up and talk.", "I play with it after I finish my homework.",
+         "I always put my toys away neatly before bed.", "Taking care of toys keeps them like new!",
+         "Describe a toy you love playing with.", "What is your favorite toy?", "When do you play with it?", "Where do you keep your toys?"},
+        {"off_14", "Healthy Habits", "A2", "Hello! Staying healthy makes us feel great.",
+         "I drink plenty of water and eat green vegetables.", "I also exercise and sleep early every night.",
+         "Healthy habits help our body and brain stay sharp.", "Let's build good habits every single day!",
+         "Share 3 healthy habits you practice.", "How much water do you drink?", "What sport or exercise do you do?", "What time do you go to sleep?"},
+        {"off_15", "Weekend Fun", "A1", "Hi everyone! I always look forward to the weekend.",
+         "On Saturday, I visit my grandparents in the countryside.",
+         "On Sunday, I play soccer in the park with friends.",
+         "I also help my family clean up and read a story.",
+         "Weekends give me time to rest and have fun!",
+         "Tell us what you usually do on weekends.", "Where do you go on Saturday?", "Who do you play with?", "Do you enjoy your weekends?"},
+        {"off_16", "A Trip to the Zoo", "A1", "Hello! Last month I visited a big zoo.",
+         "I saw tall giraffes, funny monkeys, and big elephants.",
+         "The monkeys were swinging quickly from tree to tree.",
+         "We took lots of photos and learned about wild animals.",
+         "It was an unforgettable day with my family!",
+         "Describe a fun visit to the zoo.", "Which zoo animal did you like best?", "What were the monkeys doing?", "Who went to the zoo with you?"},
+        {"off_17", "Helping at Home", "A1", "Hi friends! I like helping my parents at home.",
+         "I water the plants and tidy up my desk.", "Sometimes I help set the table before dinner.",
+         "I also fold my clothes neatly every afternoon.",
+         "Helping others makes everyone in the house smile!",
+         "Talk about how you help your family at home.", "What chore do you do at home?", "How do your parents feel?", "Do you tidy your own room?"},
+        {"off_18", "Sports I Love", "A1", "Hello everyone! Playing sports is super fun.",
+         "My favorite sport is swimming because it keeps me cool.",
+         "I also enjoy riding my bike and playing badminton.",
+         "Playing outside every day keeps my body healthy.",
+         "Sports teach us teamwork and make us stronger!",
+         "Talk about a sport you enjoy playing.", "What sport do you like?", "Who do you play with?", "Why is sport good for you?"},
+        {"off_19", "My Favorite Book", "A2", "Hi! Reading books is one of my favorite things.",
+         "I love adventure stories with brave young heroes.",
+         "Books teach me new English words and cool ideas.",
+         "I like sharing my favorite stories with my friends.",
+         "Reading before bedtime helps me dream peacefully!",
+         "Share about a book or story you like.", "What kind of stories do you like?", "What did you learn from the book?", "When do you usually read?"},
+        {"off_20", "Protecting Nature", "A2", "Hello everyone! Our Earth needs our care.",
+         "We can plant more trees and save electricity at home.",
+         "Always put trash in the bin and recycle plastic.",
+         "Turning off unused lights helps protect our planet.",
+         "Small actions every day make a huge difference!",
+         "Explain how kids can protect nature.", "Why should we plant trees?", "Where should we put trash?", "How can you save water at home?"},
+        {"off_21", "My Birthday Party", "A1", "Hi friends! My birthday is my favorite day!",
+         "My family bakes a sweet cake with bright candles.",
+         "My friends come over to sing, laugh, and play games.",
+         "We open gifts and take happy photos together.",
+         "I feel so thankful for all the love and wishes!",
+         "Describe a happy birthday celebration.", "When is your birthday?", "What kind of cake do you like?", "Who celebrates with you?"},
+        {"off_22", "Colors Around Us", "A1", "Hello! Look around at all the bright colors.",
+         "The sky is blue, the grass is green, and the sun is gold.",
+         "My favorite color is sky blue because it feels calm.",
+         "Flowers bloom in red, pink, and purple everywhere.",
+         "Colors make our paintings and clothes look cheerful!",
+         "Talk about your favorite colors in nature.", "What is your favorite color?", "What things have that color?", "What color is the sky today?"},
+        {"off_23", "Robots and Future", "A2", "Hi everyone! Today let's talk about smart robots.",
+         "Robots can help us clean rooms and practice English.",
+         "In the future, robots might even help explore Mars!",
+         "Students can learn coding to build helpful machines.",
+         "Using technology wisely makes life easier and more fun.",
+         "Share what you think about smart robots.", "How can a robot help you?", "Would you like a robot friend?", "What can you teach a robot?"},
+        {"off_24", "Music and Joy", "A1", "Hello! Music makes every day brighter.",
+         "I love singing cheerful English songs in the afternoon.",
+         "Listening to soft music helps me relax and focus.",
+         "Sometimes I clap along to the happy rhythm.",
+         "Music brings people together all around the world!",
+         "Tell us about your favorite music or song.", "Do you like singing songs?", "When do you listen to music?", "How does music make you feel?"},
+    }};
+
     std::lock_guard<std::mutex> lock(data_mutex_);
     if (vocab_list_.empty()) {
-        vocab_list_ = {
-            {"apple", "/ap.el/", "noun", "Quả táo",
-             "I eat a red apple every morning.",
-             "Tôi ăn một quả táo đỏ mỗi sáng.", false},
-            {"friend", "/frend/", "noun", "Bạn bè",
-             "Globy is my best learning friend.",
-             "Globy là người bạn học tập tốt nhất của tôi.", false},
-            {"smile", "/smail/", "verb", "Cười tươi",
-             "Smile and say hello to everyone!",
-             "Hãy mỉm cười và chào mọi người!", false},
-            {"learn", "/lern/", "verb", "Luyện tập",
-             "Little learners have big futures!",
-             "Những người học nhỏ có tương lai lớn!", false},
-            {"star", "/star/", "noun", "Ngôi sao",
-             "You earned a gold star today!",
-             "Hôm nay bạn đã đạt được một ngôi sao vàng!", false},
-        };
+        std::array<int, 30> idx{};
+        for (int i = 0; i < 30; ++i) idx[i] = i;
+        for (int i = 29; i > 0; --i) {
+            int j = static_cast<int>(esp_random() % static_cast<uint32_t>(i + 1));
+            std::swap(idx[i], idx[j]);
+        }
+        vocab_list_.reserve(20);
+        for (int i = 0; i < 20; ++i) {
+            const auto& v = kVocabPool[idx[i]];
+            vocab_list_.push_back({v.word, v.ipa, v.pos, v.meaning_vi, v.example, v.example_vi, false});
+        }
+        vocab_index_ = 0;
     }
+
     if (speaking_.key_points.empty()) {
-        speaking_.title = "Introduce Yourself";
-        speaking_.level = "A1";
-        speaking_.opening = "Hello everyone! My name is ...";
-        speaking_.key_points = {
-            "I am ... years old and I live in Vietnam.",
-            "My favorite hobby is reading and music.",
-            "I practice English with Globy every day!",
-        };
-        speaking_.closing = "Thank you for listening!";
+        const int p_idx = static_cast<int>(esp_random() % kTopicsPool.size());
+        int s_idx = static_cast<int>(esp_random() % kTopicsPool.size());
+        if (s_idx == p_idx) {
+            s_idx = (p_idx + 1) % static_cast<int>(kTopicsPool.size());
+        }
+
+        const auto& pt = kTopicsPool[p_idx];
+        speaking_.lesson_id = pt.id;
+        speaking_.title = pt.title;
+        speaking_.level = pt.level;
+        speaking_.opening = pt.opening;
+        speaking_.key_points = {pt.p1, pt.p2, pt.p3};
+        speaking_.closing = pt.closing;
+        speaking_.loaded = true;
+        speaking_slide_ = 0;
+
+        const auto& st = kTopicsPool[s_idx];
+        lesson_speaking_.lesson_id = st.id;
+        lesson_speaking_.title = st.title;
+        lesson_speaking_.prompt = st.prompt;
+        lesson_speaking_.questions = {st.q1, st.q2, st.q3};
+        lesson_speaking_.loaded = true;
     }
 }
 
@@ -135,7 +320,12 @@ std::string GlobyLearn::HttpRequest(const std::string& method, const std::string
     }
 
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
-    if (!client) return resp;
+    if (!client) {
+        if (host_ && host_->IsDeviceIdle()) {
+            host_->SetWifiPerformance(false);
+        }
+        return resp;
+    }
 
     if (method == "POST") {
         esp_http_client_set_method(client, HTTP_METHOD_POST);
@@ -526,16 +716,22 @@ bool GlobyLearn::StartPairingAsync() {
             resp = self->HttpRequest("POST", "/api/device/pair/init", json, false, &status);
             cJSON_free(json);
         }
-        if (status == 200 && !resp.empty()) {
-            if (self->host_) {
-                self->host_->Schedule([self]() {
+        if (self->host_) {
+            self->host_->Schedule([self, status, resp]() {
+                if (status == 200 && !resp.empty()) {
                     if (self->pair_poll_timer_) {
                         esp_timer_stop(self->pair_poll_timer_);
                         esp_timer_start_periodic(self->pair_poll_timer_, 4000000ULL);
                     }
-                    self->RenderUi();
-                });
-            }
+                } else if (self->active_section_ == Section::Rewards ||
+                           self->active_section_ == Section::Pairing) {
+                    if (self->pair_poll_timer_) {
+                        esp_timer_stop(self->pair_poll_timer_);
+                        esp_timer_start_periodic(self->pair_poll_timer_, 4000000ULL);
+                    }
+                }
+                self->RenderUi();
+            });
         }
         vTaskDelete(nullptr);
     }, "learn_pair_init", 6144, this, 3, nullptr) != pdPASS) {
@@ -588,15 +784,19 @@ void GlobyLearn::PollPairingTick() {
     std::string resp = HttpRequest("POST", "/api/device/pair/poll", json, false, &status);
     cJSON_free(json);
     if (status == 404 || status == 410) {
-        {
-            std::lock_guard<std::mutex> lock(data_mutex_);
-            pair_code_ = "EXP";
-            last_error_ = "Code expired. Press PWR to retry.";
+        // Keep the speaker's single fixed code; re-register with backend if session is missing/expired.
+        std::string mac = host_->GetDeviceMac();
+        cJSON* init_req = cJSON_CreateObject();
+        cJSON_AddStringToObject(init_req, "mac", mac.c_str());
+        cJSON_AddStringToObject(init_req, "code", code.c_str());
+        cJSON_AddStringToObject(init_req, "deviceName", "GLOBY Speaker");
+        char* init_json = cJSON_PrintUnformatted(init_req);
+        cJSON_Delete(init_req);
+        if (init_json) {
+            int init_status = 0;
+            HttpRequest("POST", "/api/device/pair/init", init_json, false, &init_status);
+            cJSON_free(init_json);
         }
-        host_->Schedule([this]() {
-            if (pair_poll_timer_) esp_timer_stop(pair_poll_timer_);
-            RenderUi();
-        });
         return;
     }
     if (status != 200 || resp.empty()) return;
@@ -1076,7 +1276,11 @@ bool GlobyLearn::OnPowerClick() {
     switch (active_section_) {
         case Section::Today: {
             if (!IsLinked()) {
-                active_section_ = Section::Pairing;
+                {
+                    std::lock_guard<std::mutex> lock(data_mutex_);
+                    profile_action_index_ = 1;
+                }
+                active_section_ = Section::Rewards;
                 StartPairingAsync();
                 return true;
             }
@@ -1423,6 +1627,8 @@ void GlobyLearn::CreateUi() {
         link_qr_canvas_ = lv_canvas_create(scroll_box_);
         lv_canvas_set_buffer(link_qr_canvas_, link_qr_buf_, kEmbQrSz, kEmbQrSz, LV_COLOR_FORMAT_RGB565);
         lv_obj_set_size(link_qr_canvas_, kEmbQrSz, kEmbQrSz);
+        lv_obj_set_style_radius(link_qr_canvas_, 10, 0);
+        lv_obj_set_style_clip_corner(link_qr_canvas_, true, 0);
         lv_obj_add_flag(link_qr_canvas_, LV_OBJ_FLAG_HIDDEN);
     }
 
@@ -1530,30 +1736,16 @@ void GlobyLearn::RenderEmbeddedQrLocked(const std::string& url) {
         if (!s_qr_self || !s_qr_self->link_qr_canvas_) return;
         auto* canvas = s_qr_self->link_qr_canvas_;
         const int sz = 132;
-        lv_canvas_fill_bg(canvas, lv_color_make(0x0E, 0x1C, 0x36), LV_OPA_COVER);
+        lv_canvas_fill_bg(canvas, lv_color_white(), LV_OPA_COVER);
         lv_layer_t layer;
         lv_canvas_init_layer(canvas, &layer);
 
         int qr_sz = esp_qrcode_get_size(qrcode);
-        int px = (sz - 8) / qr_sz;
+        int px = (sz - 12) / qr_sz;
         if (px < 2) px = 2;
         int qr_px = qr_sz * px;
         int ox = (sz - qr_px) / 2;
         int oy = (sz - qr_px) / 2;
-
-        const int pad = 4;
-        lv_draw_rect_dsc_t card_dsc;
-        lv_draw_rect_dsc_init(&card_dsc);
-        card_dsc.bg_color = lv_color_white();
-        card_dsc.bg_opa = LV_OPA_COVER;
-        card_dsc.radius = 8;
-        lv_area_t ca = {
-            (int32_t)std::max(0, ox - pad),
-            (int32_t)std::max(0, oy - pad),
-            (int32_t)std::min(sz - 1, ox + qr_px + pad - 1),
-            (int32_t)std::min(sz - 1, oy + qr_px + pad - 1)
-        };
-        lv_draw_rect(&layer, &card_dsc, &ca);
 
         lv_draw_rect_dsc_t rd;
         lv_draw_rect_dsc_init(&rd);

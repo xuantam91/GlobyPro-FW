@@ -124,15 +124,11 @@ void Esp32Radio::InitializeRadioStations()
         radio_stations_[key] = s;
         station_order_.push_back(key);
     };
-    add_station("ABC1",       RadioStation("ABC1 AU News",   "https://abc.streamguys1.com/live/rnnsw/icecast.audio",       "Australia news", "News",    4.0f));
-    add_station("ABC2",       RadioStation("ABC2 AU Talk",   "https://abc.streamguys1.com/live/localsydney/icecast.audio", "Australia talk", "Talk",    4.0f));
-    add_station("NPR",        RadioStation("NPR US",         "https://npr-ice.streamguys1.com/live.aac",                    "US public radio","News",    4.0f));
-    add_station("SOMA1",      RadioStation("SOMA1 Indie",    "https://ice6.somafm.com/indiepop-128-aac",                    "Indie Pop",      "Music",   4.0f));
-    add_station("SOMA2",      RadioStation("SOMA2 Chill",    "https://ice2.somafm.com/groovesalad-128-aac",                 "Chill",          "Music",   4.0f));
-    add_station("VOV1",       RadioStation("VOV1 News",      "https://audio-lss.vov.vn/han/live/vov1/audio/haudio-eng.m3u8","Tin tuc",        "News",    4.6f));
-    add_station("VOV2",       RadioStation("VOV2 Culture",   "https://audio-lss.vov.vn/han/live/vov2/audio/haudio-eng.m3u8","Van hoa",        "Talk",    4.5f));
-    add_station("VOV3",       RadioStation("VOV3 Music",     "https://audio-lss.vov.vn/han/live/vov3/audio/haudio-eng.m3u8","Am nhac",        "Music",   4.5f));
-    add_station("VOV_GT_HN",  RadioStation("VOV GT Hanoi",   "https://play.vovgiaothong.vn/live/gthn/playlist.m3u8",        "Giao thong HN",  "Traffic", 4.5f));
+    add_station("ABC1",       RadioStation("ABC News",       "https://abc.streamguys1.com/live/rnnsw/icecast.audio",       "Australia news", "News",    4.0f));
+    add_station("ABC2",       RadioStation("ABC Talk",       "https://abc.streamguys1.com/live/localsydney/icecast.audio", "Australia talk", "Talk",    4.0f));
+    add_station("NPR",        RadioStation("NPR",            "https://npr-ice.streamguys1.com/live.aac",                    "US public radio","News",    4.0f));
+    add_station("VOV_GT_HN",  RadioStation("VOV HN",         "https://play.vovgiaothong.vn/live/gthn/playlist.m3u8",        "Giao thong HN",  "Traffic", 4.5f));
+    add_station("VOV_GT_HCM", RadioStation("VOV HCM",        "https://play.vovgiaothong.vn/live/gthcm/playlist.m3u8",       "Giao thong HCM", "Traffic", 4.5f));
     
     ESP_LOGI(TAG, "Initialised %d radio stations", (int)radio_stations_.size());
 }
@@ -296,9 +292,11 @@ bool Esp32Radio::StreamBinaryUrlToBuffer(const std::string& url)
         ESP_LOGW(TAG, "Failed to open segment: %s", url.c_str());
         return false;
     }
+    SetActiveHttp(http.get());
     int status = http->GetStatusCode().value_or(-1);
     if (status != 200 && status != 206) {
         ESP_LOGW(TAG, "Segment status=%d: %s", status, url.c_str());
+        SetActiveHttp(nullptr);
         http->Close();
         return false;
     }
@@ -310,11 +308,13 @@ bool Esp32Radio::StreamBinaryUrlToBuffer(const std::string& url)
         int n = http->Read(buf.get(), kChunk).value_or(-1);
         if (n <= 0) break;
         if (!PushToBuffer(buf.get(), (size_t)n)) {
+            SetActiveHttp(nullptr);
             http->Close();
             return false;
         }
         pushed_any = true;
     }
+    SetActiveHttp(nullptr);
     http->Close();
     return pushed_any;
 }
@@ -332,9 +332,11 @@ bool Esp32Radio::StreamTsSegmentAsAdts(const std::string& url)
         ESP_LOGW(TAG, "Failed to open TS segment: %s", url.c_str());
         return false;
     }
+    SetActiveHttp(http.get());
     int status = http->GetStatusCode().value_or(-1);
     if (status != 200 && status != 206) {
         ESP_LOGW(TAG, "TS segment status=%d: %s", status, url.c_str());
+        SetActiveHttp(nullptr);
         http->Close();
         return false;
     }
@@ -352,6 +354,7 @@ bool Esp32Radio::StreamTsSegmentAsAdts(const std::string& url)
                         reinterpret_cast<uint8_t*>(read_buf.get()),
                         reinterpret_cast<uint8_t*>(read_buf.get()) + n);
     }
+    SetActiveHttp(nullptr);
     http->Close();
     if (seg_data.empty()) {
         return false;
@@ -762,8 +765,11 @@ bool Esp32Radio::PlayUrl(const std::string& radio_url, const std::string& statio
     switch_generation_.fetch_add(1);
     reconnect_pending_ = false;
 
-    current_station_url_  = radio_url;
-    current_station_name_ = station_name.empty() ? "Custom Radio" : station_name;
+    {
+        std::lock_guard<std::mutex> lock(station_mutex_);
+        current_station_url_  = radio_url;
+        current_station_name_ = station_name.empty() ? "Custom Radio" : station_name;
+    }
     station_name_displayed_ = false;
 
     if (!Stop()) {
@@ -850,21 +856,37 @@ std::vector<std::string> Esp32Radio::GetStationList() const
 
 void Esp32Radio::OnStreamInfoReady(int sample_rate, int bits_per_sample, int channels, int bitrate, int frame_size)
 {
+    std::string name;
+    {
+        std::lock_guard<std::mutex> lock(station_mutex_);
+        name = current_station_name_;
+    }
     ESP_LOGI(TAG, "Stream info: %s, %d Hz, %d bit, %d ch, %d kbps, %d frame size",
-             current_station_name_.c_str(), sample_rate, bits_per_sample, channels, bitrate, frame_size);
+             name.c_str(), sample_rate, bits_per_sample, channels, bitrate, frame_size);
 }
 
 void Esp32Radio::OnDisplayReady()
 {
-    /* Display is now handled externally via Application callbacks */
-    ESP_LOGD(TAG, "Display ready for station: %s", current_station_name_.c_str());
+    std::string name;
+    {
+        std::lock_guard<std::mutex> lock(station_mutex_);
+        name = current_station_name_;
+    }
+    ESP_LOGD(TAG, "Display ready for station: %s", name.c_str());
     station_name_displayed_ = true;
 }
 
 bool Esp32Radio::OnPlaybackFinishedAndContinue()
 {
     ESP_LOGW(TAG, "Radio playback finished");
-    if (current_station_url_.empty()) {
+    std::string url_copy;
+    std::string name_copy;
+    {
+        std::lock_guard<std::mutex> lock(station_mutex_);
+        url_copy = current_station_url_;
+        name_copy = current_station_name_;
+    }
+    if (url_copy.empty()) {
         return false;
     }
 
@@ -883,9 +905,9 @@ bool Esp32Radio::OnPlaybackFinishedAndContinue()
 
     auto* ctx = new ReconnectCtx{
         this,
-        current_station_url_,
-        current_station_name_,
-        GuessDecoderType(current_station_url_),
+        url_copy,
+        name_copy,
+        GuessDecoderType(url_copy),
         switch_generation_.load()
     };
     BaseType_t created = xTaskCreatePinnedToCore(
@@ -928,10 +950,13 @@ void Esp32Radio::ReconnectTaskEntry(void* param)
         vTaskDelete(nullptr);
         return;
     }
-    if (self->current_station_url_ != ctx->url) {
-        self->reconnect_pending_ = false;
-        vTaskDelete(nullptr);
-        return;
+    {
+        std::lock_guard<std::mutex> lock(self->station_mutex_);
+        if (self->current_station_url_ != ctx->url) {
+            self->reconnect_pending_ = false;
+            vTaskDelete(nullptr);
+            return;
+        }
     }
     if (self->switch_generation_.load() != ctx->generation) {
         self->reconnect_pending_ = false;
@@ -942,6 +967,12 @@ void Esp32Radio::ReconnectTaskEntry(void* param)
     bool resumed = self->StartStream(ctx->url, ctx->dtype);
     if (resumed) {
         ESP_LOGI(TAG, "Radio auto-reconnected: %s", ctx->name.c_str());
+        self->reconnect_pending_ = false;
+        vTaskDelete(nullptr);
+        return;
+    }
+
+    if (self->switch_generation_.load() != ctx->generation) {
         self->reconnect_pending_ = false;
         vTaskDelete(nullptr);
         return;

@@ -235,11 +235,13 @@ private:
         power_manager_ = new PowerManager(PWR_ADC_GPIO);
 #endif
         power_manager_->OnChargingStatusChanged([this](bool is_charging) {
-            if (is_charging) {
-                power_save_timer_->SetEnabled(false);
-            } else {
-                power_save_timer_->SetEnabled(true);
-            }
+            Application::GetInstance().Schedule([this, is_charging]() {
+                if (!power_save_timer_) return;
+                Settings pwr_s("power", false);
+                Settings wifi_s("wifi", false);
+                bool save_en = pwr_s.GetBool("save_en", wifi_s.GetBool("sleep_mode", true));
+                power_save_timer_->SetEnabled(!is_charging && save_en);
+            });
         });
     }
 
@@ -280,10 +282,18 @@ private:
         power_save_timer_ = new PowerSaveTimer(-1, (60 * 5), save_en ? off_sec : -1);
         // power_save_timer_ = new PowerSaveTimer(-1, 6, 10);//test
         power_save_timer_->OnEnterSleepMode([this]() {
+            GetBacklight()->SetBrightness(0);
             GetDisplay()->SetPowerSaveMode(true);
-            GetBacklight()->SetBrightness(1);
+            if (panel) {
+                esp_lcd_panel_disp_on_off(panel, false);
+                esp_lcd_panel_disp_sleep(panel, true);
+            }
         });
         power_save_timer_->OnExitSleepMode([this]() {
+            if (panel) {
+                esp_lcd_panel_disp_sleep(panel, false);
+                esp_lcd_panel_disp_on_off(panel, true);
+            }
             GetDisplay()->SetPowerSaveMode(false);
             GetBacklight()->RestoreBrightness();
 #if defined(CONFIG_SD_CARD_MMC_INTERFACE) || defined(CONFIG_SD_CARD_SPI_INTERFACE)
@@ -292,6 +302,9 @@ private:
         });
         power_save_timer_->OnShutdownRequest([this]() {
             ESP_LOGI(TAG, "Shutting down");
+#ifdef CONFIG_JIUCHUAN_S3_V2
+            power_manager_->Shutdown();
+#else
             #ifndef __USER_GPIO_PWRDOWN__
             ESP_ERROR_CHECK(esp_sleep_enable_ext0_wakeup(PWR_BUTTON_GPIO, 0));
             ESP_ERROR_CHECK(rtc_gpio_pullup_en(PWR_BUTTON_GPIO));  // 内部上拉
@@ -303,6 +316,7 @@ private:
             rtc_gpio_set_level(PWR_EN_GPIO, 0);
             rtc_gpio_hold_dis(PWR_EN_GPIO);
             #endif
+#endif
         });
         power_save_timer_->SetEnabled(save_en);
     }
@@ -333,7 +347,17 @@ private:
         }
         // 配置GPIO
         ESP_LOGI(TAG, "Configuring power button GPIO");
+#ifdef CONFIG_JIUCHUAN_S3_V2
+        gpio_config_t io_conf = {
+            .pin_bit_mask = (1ULL << GPIO_NUM_3),
+            .mode = GPIO_MODE_INPUT,
+            .pull_up_en = GPIO_PULLUP_DISABLE,
+            .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        };
+        ESP_ERROR_CHECK(gpio_config(&io_conf));
+#else
         GpioManager::Config(GPIO_NUM_3, GpioManager::GpioMode::INPUT_PULLDOWN);
+#endif
 
         boot_button_.OnClick([this]() {
             auto& app = Application::GetInstance();
@@ -360,29 +384,38 @@ private:
         pwr_button_.OnPressDown([this]() {
             pwrbutton_unreleased = false;
         });
-        pwr_button_.OnLongPress([this]()
-                                {
-        ESP_LOGI(TAG, "Power button long press detected (high-active)");
-
-            if (pwrbutton_unreleased){
+        pwr_button_.OnLongPress([this]() {
+            if (pwrbutton_unreleased) {
                 ESP_LOGI(TAG, "开机后电源键未松开,取消关机");
                 return;
             }
-            
-            // 高电平有效防抖确认
-            for (int i = 0; i < 5; i++) {
-                int level = GpioManager::GetLevel(PWR_BUTTON_GPIO);
-                ESP_LOGD(TAG, "Debounce check %d: GPIO%d level=%d", i+1, PWR_BUTTON_GPIO, level);
-                
-                if (level == 0) {
-                    ESP_LOGW(TAG, "Power button inactive during confirmation - abort shutdown");
-                    return;
+            // Run 500ms high-active debounce off the main task to avoid blocking UI/audio
+            xTaskCreate([](void* arg) {
+                auto* self = static_cast<JiuchuanDevBoard*>(arg);
+                ESP_LOGI(TAG, "Power button long press detected (high-active)");
+                for (int i = 0; i < 5; i++) {
+                    if (pwrbutton_unreleased || GpioManager::GetLevel(PWR_BUTTON_GPIO) == 0) {
+                        ESP_LOGW(TAG, "Power button inactive during confirmation - abort shutdown");
+                        vTaskDelete(nullptr);
+                        return;
+                    }
+                    vTaskDelay(pdMS_TO_TICKS(100));
                 }
-                vTaskDelay(100 / portTICK_PERIOD_MS);
-            }
-            
-            ESP_LOGI(TAG, "Confirmed power button pressed - initiating shutdown");
-            power_manager_->SetPowerState(PowerState::SHUTDOWN); });
+                Application::GetInstance().Schedule([self]() {
+                    ESP_LOGI(TAG, "Confirmed power button pressed - initiating shutdown");
+#ifdef CONFIG_JIUCHUAN_S3_V2
+                    if (self->panel) {
+                        esp_lcd_panel_disp_on_off(self->panel, false);
+                        esp_lcd_panel_disp_sleep(self->panel, true);
+                    }
+                    self->power_manager_->Shutdown();
+#else
+                    self->power_manager_->SetPowerState(PowerState::SHUTDOWN);
+#endif
+                });
+                vTaskDelete(nullptr);
+            }, "pwr_debounce", 3072, this, 3, nullptr);
+        });
 
         pwr_button_.OnClick([this]() {
             auto& app = Application::GetInstance();
@@ -730,16 +763,8 @@ public:
     }
 
     virtual bool GetBatteryLevel(int& level, bool& charging, bool& discharging) override {
-        static bool last_discharging = false;
         charging = power_manager_->IsCharging();
         discharging = power_manager_->IsDischarging();
-        if (discharging != last_discharging) {
-            Settings pwr_s("power", false);
-            Settings wifi_s("wifi", false);
-            bool save_en = pwr_s.GetBool("save_en", wifi_s.GetBool("sleep_mode", true));
-            power_save_timer_->SetEnabled(discharging && save_en);
-            last_discharging = discharging;
-        }
         level = power_manager_->GetBatteryLevel();
         return true;
     }
@@ -818,11 +843,17 @@ public:
         if (panel) {
             esp_lcd_panel_disp_on_off(panel, false);
         }
-#ifdef __USER_GPIO_PWRDOWN__
+#ifdef CONFIG_JIUCHUAN_S3_V2
+        if (power_manager_) {
+            power_manager_->Shutdown();
+        }
+#elif defined(__USER_GPIO_PWRDOWN__)
         rtc_gpio_set_level(PWR_EN_GPIO, 0);
         rtc_gpio_hold_dis(PWR_EN_GPIO);
-#endif
         esp_deep_sleep_start();
+#else
+        esp_deep_sleep_start();
+#endif
         return true;
     }
 

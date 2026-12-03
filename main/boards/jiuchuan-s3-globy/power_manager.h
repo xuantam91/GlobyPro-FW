@@ -154,8 +154,6 @@ private:
                 }
                 total_voltage_mv += voltage_mv;
             }
-            
-            vTaskDelay(pdMS_TO_TICKS(JIUCHUAN_ADC_SAMPLE_INTERVAL_MS));
         }
         
         int avg_voltage_mv = total_voltage_mv / sample_count;
@@ -526,6 +524,9 @@ private:
         }else{
             battery_level_ = battery_capacity_temp;
         }
+        if (adc_values_.size() < kBatteryAdcDataCount) {
+            adc_values_.push_back(static_cast<uint16_t>(battery_level_));
+        }
     }
 
 public:
@@ -607,11 +608,11 @@ public:
             switch(newState) {
                 case PowerState::SHUTDOWN: {
                     ESP_LOGD(TAG, "关机");
-                    ESP_ERROR_CHECK(esp_sleep_enable_ext0_wakeup(PWR_BUTTON_GPIO, 0));
+                    ESP_ERROR_CHECK(esp_sleep_enable_ext0_wakeup(PWR_BUTTON_GPIO, 1));
                     ESP_ERROR_CHECK(rtc_gpio_pulldown_en(PWR_BUTTON_GPIO)); // 内部下拉
                     ESP_ERROR_CHECK(rtc_gpio_pullup_dis(PWR_BUTTON_GPIO));
                     rtc_gpio_set_level(PWR_EN_GPIO, 0);
-                    rtc_gpio_hold_dis(PWR_EN_GPIO);
+                    rtc_gpio_hold_en(PWR_EN_GPIO);
                     vTaskDelay(200 / portTICK_PERIOD_MS);
                     ESP_LOGI(TAG, "Initiating deep sleep");
                     esp_deep_sleep_start();

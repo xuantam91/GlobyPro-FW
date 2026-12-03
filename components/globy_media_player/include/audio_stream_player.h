@@ -317,6 +317,7 @@ private:
     /* ---- Audio codec (direct output) ---- */
     AudioCodec* audio_codec_ = nullptr;
 protected:
+    void SetActiveHttp(Http* http);
     globy::IGlobyHost* host_ = nullptr;
 
 public:
@@ -331,6 +332,8 @@ private:
     AudioPcmCallback   pcm_callback_;
 
     /* ---- FreeRTOS handles ---- */
+    std::atomic<bool> source_task_running_{false};
+    std::atomic<bool> play_task_running_{false};
     TaskHandle_t source_task_handle_;
 #if AUDIO_STREAM_STATIC_TASK_CREATION == 1
     StaticTask_t* source_task_buffer_;

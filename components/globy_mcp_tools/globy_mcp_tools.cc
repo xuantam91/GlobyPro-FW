@@ -43,9 +43,13 @@ bool IsGenericSongRequest(const std::string& song_name) {
     return ContainsAny(s, {
         "a song", "song", "music", "something",
         "can you play a song", "can you sing a song",
-        "play me a song", "play some music",
-        "phat nhac", "phat bai", "mo nhac", "hat mot bai"
-    });
+        "play me a song", "play some music", "play music",
+        "phat nhac", "phát nhạc", "phat bai", "phát bài",
+        "mo nhac", "mở nhạc", "bat nhac", "bật nhạc",
+        "nghe nhac", "nghe nhạc", "choi nhac", "chơi nhạc",
+        "hat mot bai", "hát một bài", "bai hat", "bài hát",
+        "bat ky", "bất kỳ", "ngau nhien", "ngẫu nhiên"
+    }) || s == "nhac" || s == "nhạc";
 }
 
 std::string PickOnlineMusicSeed() {
@@ -62,8 +66,17 @@ bool IsGenericRadioRequest(const std::string& station_name) {
     return ContainsAny(s, {
         "radio", "station", "fm", "am",
         "play radio", "open radio", "listen radio",
-        "nghe dai", "mo radio", "bat radio"
+        "nghe dai", "nghe đài", "mo radio", "mở radio",
+        "bat radio", "bật radio", "nghe radio",
+        "dai phat thanh", "đài phát thanh"
     });
+}
+
+bool IsMusicMisroutedToRadio(const std::string& station_name) {
+    auto s = ToLowerAscii(station_name);
+    const bool has_music = ContainsAny(s, {"nhạc", "nhac", "music", "song", "bài hát", "bai hat", "ca khúc", "ca khuc"});
+    const bool has_radio = ContainsAny(s, {"radio", "vov", "voh", "fm", "am", "đài", "dai", "bbc", "npr", "nhk", "abc", "soma"});
+    return has_music && !has_radio;
 }
 
 std::string JsonToString(cJSON* root) {
@@ -229,7 +242,8 @@ void GlobyMcpTools::RegisterMusicTools(IGlobyHost* host) {
 
     host->RegisterMcpTool(
         "self.music.play_song",
-        "Play a specified song (SD Card FIRST -> Online Music Fallback). Default music playback tool.",
+        "Play music or a song (SD Card FIRST -> Online Music Fallback). ALWAYS use this tool for any music/song request "
+        "(e.g. 'phat nhac', 'mo nhac', 'nghe nhac', 'bat nhac', 'play music', 'play a song'). Never use radio for music.",
         {
             {"song_name", GlobyMcpParam::Type::String, true, 0, 0, false, "", 0, false},
             {"artist_name", GlobyMcpParam::Type::String, false, 0, 0, false, "", 0, false},
@@ -243,7 +257,9 @@ void GlobyMcpTools::RegisterMusicTools(IGlobyHost* host) {
 
             if (generic) {
                 std::string sd_msg;
+                GlobyBridge::GetInstance().StopOtherMedia(GlobyBridge::MediaType::SdMusic);
                 if (TryPlayOfflineFromSd(sd, "", sd_msg)) {
+                    host->EnsureIdleForMedia();
                     cJSON* r = cJSON_CreateObject();
                     cJSON_AddBoolToObject(r, "success", true);
                     cJSON_AddStringToObject(r, "source", "sd_card");
@@ -252,7 +268,9 @@ void GlobyMcpTools::RegisterMusicTools(IGlobyHost* host) {
                 }
             } else {
                 std::string matched;
+                GlobyBridge::GetInstance().StopOtherMedia(GlobyBridge::MediaType::SdMusic);
                 if (TryFindAndPlayFromSd(sd, song, artist, matched)) {
+                    host->EnsureIdleForMedia();
                     cJSON* r = cJSON_CreateObject();
                     cJSON_AddBoolToObject(r, "success", true);
                     cJSON_AddStringToObject(r, "source", "sd_card");
@@ -264,6 +282,7 @@ void GlobyMcpTools::RegisterMusicTools(IGlobyHost* host) {
             if (!wifi_ok) {
                 std::string offline_msg;
                 bool ok = TryPlayOfflineFromSd(sd, song, offline_msg);
+                if (ok) host->EnsureIdleForMedia();
                 cJSON* r = cJSON_CreateObject();
                 cJSON_AddBoolToObject(r, "success", ok);
                 cJSON_AddBoolToObject(r, "offline", true);
@@ -278,6 +297,7 @@ void GlobyMcpTools::RegisterMusicTools(IGlobyHost* host) {
             if (!music->Download(q_song, q_artist)) {
                 std::string offline_msg;
                 if (TryPlayOfflineFromSd(sd, q_song, offline_msg)) {
+                    host->EnsureIdleForMedia();
                     cJSON* r = cJSON_CreateObject();
                     cJSON_AddBoolToObject(r, "success", true);
                     cJSON_AddStringToObject(r, "source", "sd_card");
@@ -312,10 +332,14 @@ void GlobyMcpTools::RegisterRadioTools(IGlobyHost* host) {
 
     host->RegisterMcpTool(
         "self.radio.play_station",
-        "Play a radio station by name (e.g. VOV1, VOV2, VOV3, VOV5, VOH FM, VOH AM, BBC, NPR, NHK).",
+        "Play a live RADIO broadcast station ONLY when the user explicitly asks for radio, FM, AM, VOV, VOH, BBC, NPR, NHK, or 'nghe dai'/'mo radio'. "
+        "NEVER use this tool for music or song requests (use self.music.play_song instead).",
         {{"station_name", GlobyMcpParam::Type::String, true, 0, 0, false, "", 0, false}},
         [host, radio](const GlobyMcpArgs& args) -> std::string {
             std::string name = args.GetString("station_name");
+            if (IsMusicMisroutedToRadio(name)) {
+                return "{\"success\": false, \"message\": \"Music requests must use self.music.play_song, not radio.\"}";
+            }
             if (IsGenericRadioRequest(name)) {
                 auto list = radio->GetStationList();
                 cJSON* root = cJSON_CreateObject();
@@ -509,9 +533,11 @@ void GlobyMcpTools::RegisterSdMusicTools(IGlobyHost* host) {
 void GlobyMcpTools::RegisterFocusTools(IGlobyHost* host) {
     host->RegisterMcpTool(
         "self.focus.control",
-        "Control the kids Focus / Pomodoro timer: action is start, pause, resume, stop, or status.",
+        "Control the kids Focus / Pomodoro timer: action is start, open, pause, resume, stop, or status. "
+        "mode is study (hoc tap / study), play (choi / play), or break (nghi ngoi / rest); defaults to study.",
         {
             {"action", GlobyMcpParam::Type::String, true, 0, 0, false, "start", 0, false},
+            {"mode", GlobyMcpParam::Type::String, false, 0, 0, false, "study", 0, false},
             {"minutes", GlobyMcpParam::Type::Integer, false, 1, 90, true, "", 25, false},
             {"label", GlobyMcpParam::Type::String, false, 0, 0, false, "Focus Time", 0, false},
         },
@@ -522,8 +548,33 @@ void GlobyMcpTools::RegisterFocusTools(IGlobyHost* host) {
             }
             int mins = args.GetInt("minutes", 25);
             std::string label = args.GetString("label", "Focus Time");
-            host->Schedule([act, mins, label]() {
-                if (act == "start") {
+            std::string mode_str = ToLowerAscii(args.GetString("mode", ""));
+            std::string label_low = ToLowerAscii(label);
+
+            FocusMode resolved_mode = FocusMode::Study;
+            if (!mode_str.empty()) {
+                if (ContainsAny(mode_str, {"play", "choi", "chơi", "game", "fun"})) {
+                    resolved_mode = FocusMode::Play;
+                } else if (ContainsAny(mode_str, {"break", "nghi", "nghỉ", "rest", "relax"})) {
+                    resolved_mode = FocusMode::Break;
+                }
+            } else {
+                // Fallback: infer mode from label when LLM omits `mode`
+                if (ContainsAny(label_low, {"play", "choi", "chơi", "game", "giai tri", "giải trí"})) {
+                    resolved_mode = FocusMode::Play;
+                } else if (ContainsAny(label_low, {"break", "nghi", "nghỉ", "rest", "thu gian", "thư giãn"})) {
+                    resolved_mode = FocusMode::Break;
+                }
+            }
+
+            host->Schedule([host, act, mins, label, resolved_mode]() {
+                if (act == "open") {
+                    host->EnsureIdleForMedia();
+                    GlobyFocus::GetInstance().SelectMode(resolved_mode);
+                    GlobyFocus::GetInstance().OpenOverlay();
+                } else if (act == "start") {
+                    host->EnsureIdleForMedia();
+                    GlobyFocus::GetInstance().SelectMode(resolved_mode);
                     GlobyFocus::GetInstance().OpenOverlay();
                     GlobyFocus::GetInstance().Start(mins, label);
                 } else if (act == "pause") {

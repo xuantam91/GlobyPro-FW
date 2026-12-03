@@ -135,6 +135,7 @@ bool AudioStreamPlayer::StartStream(const std::string& source, AudioDecoderType 
 
     /* Launch source task */
     is_source_active_ = true;
+    source_task_running_.store(true);
 #if AUDIO_STREAM_STATIC_TASK_CREATION == 1
     if (source_task_stack_ == nullptr) {
         // source_task handles network I/O (HTTP/HTTPS/TLS & auth headers);
@@ -154,6 +155,7 @@ bool AudioStreamPlayer::StartStream(const std::string& source, AudioDecoderType 
 
     if (source_task_handle_ == nullptr) {
         ESP_LOGE(TAG, "Failed to create source task");
+        source_task_running_.store(false);
         is_source_active_ = false;
         return false;
     }
@@ -173,6 +175,7 @@ bool AudioStreamPlayer::StartStream(const std::string& source, AudioDecoderType 
 
     /* Launch playback task */
     is_playing_ = true;
+    play_task_running_.store(true);
 #if AUDIO_STREAM_STATIC_TASK_CREATION == 1
     if (play_task_stack_ == nullptr) {
         // play_task also invokes callbacks / codec / display paths that may touch flash/NVS;
@@ -192,6 +195,7 @@ bool AudioStreamPlayer::StartStream(const std::string& source, AudioDecoderType 
     
     if (play_task_handle_ == nullptr) {
         ESP_LOGE(TAG, "Failed to create playback task");
+        play_task_running_.store(false);
         StopStream();
         return false;
     }
@@ -217,7 +221,7 @@ bool AudioStreamPlayer::StartStream(const std::string& source, AudioDecoderType 
 bool AudioStreamPlayer::StopStream()
 {
     if (!is_playing_ && !is_source_active_ &&
-        source_task_handle_ == nullptr && play_task_handle_ == nullptr) {
+        !source_task_running_.load() && !play_task_running_.load()) {
         return true;
     }
 
@@ -238,14 +242,6 @@ bool AudioStreamPlayer::StopStream()
         }
     }
 
-    // If task already exited but handle wasn't cleared yet, drop stale handle.
-    if (source_task_handle_ && eTaskGetState(source_task_handle_) == eDeleted) {
-        source_task_handle_ = nullptr;
-    }
-    if (play_task_handle_ && eTaskGetState(play_task_handle_) == eDeleted) {
-        play_task_handle_ = nullptr;
-    }
-
     /* Wake up paused playback */
     if (pause_sem_) xSemaphoreGive(pause_sem_);
 
@@ -260,36 +256,34 @@ bool AudioStreamPlayer::StopStream()
 
     /* Graceful shutdown: wait for tasks to exit naturally. */
     bool source_stopped = true;
-    if (source_task_handle_) {
-        for (int i = 0; i < source_wait_loops && source_task_handle_; ++i) {
-            xSemaphoreGive(buffer_space_sem_);
+    if (source_task_running_.load()) {
+        for (int i = 0; i < source_wait_loops && source_task_running_.load(); ++i) {
+            if (buffer_space_sem_) xSemaphoreGive(buffer_space_sem_);
             vTaskDelay(pdMS_TO_TICKS(source_wait_ms));
-            if (source_task_handle_ == nullptr) break;
-            if (eTaskGetState(source_task_handle_) == eDeleted) break;
         }
-        if (source_task_handle_ != nullptr) {
+        if (source_task_running_.load()) {
             ESP_LOGE(TAG, "Source task timeout, abort stop to avoid unsafe force delete");
             source_stopped = false;
         }
     }
 
     /* Same policy as source task. */
-    if (play_task_handle_) {
-        for (int i = 0; i < play_wait_loops && play_task_handle_; ++i) {
-            xSemaphoreGive(buffer_data_sem_);
+    if (play_task_running_.load()) {
+        for (int i = 0; i < play_wait_loops && play_task_running_.load(); ++i) {
+            if (buffer_data_sem_) xSemaphoreGive(buffer_data_sem_);
             if (pause_sem_) xSemaphoreGive(pause_sem_);
             vTaskDelay(pdMS_TO_TICKS(play_wait_ms));
-            if (play_task_handle_ == nullptr) break;
-            if (eTaskGetState(play_task_handle_) == eDeleted) break;
         }
-        if (play_task_handle_ != nullptr) {
+        if (play_task_running_.load()) {
             ESP_LOGE(TAG, "Play task timeout, abort stop to avoid unsafe force delete");
             return false;
         }
     }
 
     if (!source_stopped) {
-        // Play task has exited, so still restore codec sample rate before returning.
+        // Play task has exited; still free queued chunks/decoder and restore codec sample rate.
+        ClearAudioBuffer();
+        CleanupDecoder();
         ResetSampleRate();
         if (host_) host_->SetWifiPerformance(false);
         return false;
@@ -373,6 +367,7 @@ void AudioStreamPlayer::SourceTaskEntry(void* param)
     self->source_task_handle_ = nullptr;
     /* Wake playback in case it is waiting for data */
     if (self->buffer_data_sem_) xSemaphoreGive(self->buffer_data_sem_);
+    self->source_task_running_.store(false);
     vTaskDelete(nullptr);
 }
 
@@ -381,6 +376,7 @@ void AudioStreamPlayer::PlayTaskEntry(void* param)
     auto* self = static_cast<AudioStreamPlayer*>(param);
     self->PlayLoop();
     self->play_task_handle_ = nullptr;
+    self->play_task_running_.store(false);
     vTaskDelete(nullptr);
 }
 
@@ -433,15 +429,11 @@ void AudioStreamPlayer::SourceDataLoop(const std::string& source)
                 OnPrepareHttp(http.get());
             }
 
-            {
-                std::lock_guard<std::mutex> lock(active_http_mutex_);
-                active_http_ = http.get();
-            }
-
             if (!http->Open("GET", current_url)) {
                 ESP_LOGE(TAG, "Failed to connect: %s", current_url.c_str());
                 return false;
             }
+            SetActiveHttp(http.get());
 
             int status = http->GetStatusCode().value_or(-1);
             if (status == 301 || status == 302 || status == 307 || status == 308) {
@@ -481,6 +473,7 @@ void AudioStreamPlayer::SourceDataLoop(const std::string& source)
     };
 
     if (!open_with_redirects(source, 0)) {
+        SetActiveHttp(nullptr);
         return;
     }
 
@@ -491,6 +484,7 @@ void AudioStreamPlayer::SourceDataLoop(const std::string& source)
     char* buf = (char*)heap_caps_malloc(AUDIO_HTTP_CHUNK_SIZE, MALLOC_CAP_SPIRAM);
     if (!buf) {
         ESP_LOGE(TAG, "Read buffer alloc failed");
+        SetActiveHttp(nullptr);
         http->Close();
         return;
     }
@@ -516,7 +510,10 @@ void AudioStreamPlayer::SourceDataLoop(const std::string& source)
             vTaskDelay(pdMS_TO_TICKS(AUDIO_RECONNECT_DELAY_MS));
             if (!is_source_active_ || !is_playing_) break;
             http->Close();
-            if (!open_with_redirects(source, total)) continue;
+            if (!open_with_redirects(source, total)) {
+                SetActiveHttp(nullptr);
+                continue;
+            }
             ESP_LOGI(TAG, "Reconnected at attempt %d (offset=%zu)", reconnects, total);
             continue;
         }
@@ -1083,6 +1080,12 @@ void AudioStreamPlayer::PlayLoopWav()
 /*  Buffer helpers                                                    */
 /* ================================================================== */
 
+void AudioStreamPlayer::SetActiveHttp(Http* http)
+{
+    std::lock_guard<std::mutex> lock(active_http_mutex_);
+    active_http_ = http;
+}
+
 void AudioStreamPlayer::ClearAudioBuffer()
 {
     if (xSemaphoreTake(buffer_mutex_, pdMS_TO_TICKS(1000)) == pdTRUE) {
@@ -1092,6 +1095,12 @@ void AudioStreamPlayer::ClearAudioBuffer()
             if (c.data) heap_caps_free(c.data);
         }
         buffer_size_ = 0;
+        if (buffer_data_sem_) {
+            while (xSemaphoreTake(buffer_data_sem_, 0) == pdTRUE) {}
+        }
+        if (buffer_space_sem_) {
+            while (xSemaphoreGive(buffer_space_sem_) == pdTRUE) {}
+        }
         xSemaphoreGive(buffer_mutex_);
     }
 }
@@ -1172,7 +1181,7 @@ void AudioStreamPlayer::CleanupDecoder()
         pcm_out_buffer_size_ = 0;
     }
 
-    dec_out_vec_.clear();
+    std::vector<uint8_t>().swap(dec_out_vec_);
     dec_info_ready_      = false;
     decoder_initialized_ = false;
 

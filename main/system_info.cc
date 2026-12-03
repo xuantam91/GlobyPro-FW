@@ -33,6 +33,19 @@ size_t SystemInfo::GetFreeHeapSize() {
     return esp_get_free_heap_size();
 }
 
+namespace {
+#if CONFIG_CHANGED_MAC_ADDRESS && !CONFIG_XIAOZHI_NETWORK_ETHERNET && !CONFIG_IDF_TARGET_ESP32P4
+std::string g_cached_mac;
+bool g_needs_mac_probe = false;
+uint8_t g_base_sta_mac[6] = {0};
+
+void FormatMacStr(const uint8_t mac[6], char out[18]) {
+    snprintf(out, 18, "%02x:%02x:%02x:%02x:%02x:%02x",
+             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+}
+#endif
+}  // namespace
+
 std::string SystemInfo::GetMacAddress() {
     uint8_t mac[6];
 #if CONFIG_XIAOZHI_NETWORK_ETHERNET
@@ -47,9 +60,8 @@ std::string SystemInfo::GetMacAddress() {
     return std::string(mac_str);
 #elif CONFIG_CHANGED_MAC_ADDRESS
     // Cache MAC in RAM after first read so tasks with PSRAM stacks never trigger NVS/SPI Flash reads
-    static std::string cached_mac;
-    if (!cached_mac.empty()) {
-        return cached_mac;
+    if (!g_cached_mac.empty()) {
+        return g_cached_mac;
     }
 
     // 1. Check if active_mac is already persisted in NVS
@@ -60,15 +72,16 @@ std::string SystemInfo::GetMacAddress() {
         size_t len = sizeof(saved_mac);
         if (nvs_get_str(nvs_h, "active_mac", saved_mac, &len) == ESP_OK && len > 0) {
             nvs_close(nvs_h);
-            cached_mac = std::string(saved_mac);
-            return cached_mac;
+            g_needs_mac_probe = false;
+            g_cached_mac = std::string(saved_mac);
+            return g_cached_mac;
         }
     }
 
     // 2. active_mac not persisted yet -> Check if this device upgraded via OTA from old firmware
     bool is_ota_from_old_fw = false;
 #if defined(CONFIG_DEFAULT_OTA_YES)
-    // Only Shared OTA builds check for old NVS to preserve MAC Origin on field upgrades
+    // Shared OTA builds check for existing NVS so we can probe Original MAC vs MAC+1 on server
     nvs_handle_t check_h;
     if (nvs_open("system", NVS_READONLY, &check_h) == ESP_OK) {
         is_ota_from_old_fw = true;
@@ -79,15 +92,24 @@ std::string SystemInfo::GetMacAddress() {
     }
 #endif
 
-    esp_read_mac(mac, ESP_MAC_WIFI_STA);
-    if (!is_ota_from_old_fw) {
-        // Clean flash / New production device -> MAC + 1
-        mac[5] = static_cast<uint8_t>((mac[5] + 1) & 0xFF);
-    }
-    // Else: OTA update on existing device in the field -> Keep hardware MAC (MAC Origin)
-
+    esp_read_mac(g_base_sta_mac, ESP_MAC_WIFI_STA);
+    memcpy(mac, g_base_sta_mac, sizeof(mac));
     char mac_str[18];
-    snprintf(mac_str, sizeof(mac_str), "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+
+    if (is_ota_from_old_fw) {
+        // Defer NVS commit until OTA activation check confirms Original MAC vs MAC+1
+        if (nvs_opened) {
+            nvs_close(nvs_h);
+        }
+        g_needs_mac_probe = true;
+        FormatMacStr(mac, mac_str);
+        g_cached_mac = std::string(mac_str);
+        return g_cached_mac;
+    }
+
+    // Clean flash / New production device / explicit MAC+1 build -> MAC + 1
+    mac[5] = static_cast<uint8_t>((mac[5] + 1) & 0xFF);
+    FormatMacStr(mac, mac_str);
 
     // 3. Immediately persist active_mac to NVS so it never changes again on future boots
     if (nvs_opened) {
@@ -96,13 +118,57 @@ std::string SystemInfo::GetMacAddress() {
         nvs_close(nvs_h);
     }
 
-    cached_mac = std::string(mac_str);
-    return cached_mac;
+    g_needs_mac_probe = false;
+    g_cached_mac = std::string(mac_str);
+    return g_cached_mac;
 #else
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
     char mac_str[18];
     snprintf(mac_str, sizeof(mac_str), "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     return std::string(mac_str);
+#endif
+}
+
+bool SystemInfo::NeedsMacProbe() {
+#if CONFIG_CHANGED_MAC_ADDRESS && !CONFIG_XIAOZHI_NETWORK_ETHERNET && !CONFIG_IDF_TARGET_ESP32P4
+    if (g_cached_mac.empty()) {
+        GetMacAddress();
+    }
+    return g_needs_mac_probe;
+#else
+    return false;
+#endif
+}
+
+bool SystemInfo::SwitchProbeMacToPlusOne() {
+#if CONFIG_CHANGED_MAC_ADDRESS && !CONFIG_XIAOZHI_NETWORK_ETHERNET && !CONFIG_IDF_TARGET_ESP32P4
+    if (!g_needs_mac_probe) {
+        return false;
+    }
+    uint8_t mac[6];
+    memcpy(mac, g_base_sta_mac, sizeof(mac));
+    mac[5] = static_cast<uint8_t>((mac[5] + 1) & 0xFF);
+    char mac_str[18];
+    FormatMacStr(mac, mac_str);
+    g_cached_mac = std::string(mac_str);
+    return true;
+#else
+    return false;
+#endif
+}
+
+void SystemInfo::CommitActiveMacToNvs() {
+#if CONFIG_CHANGED_MAC_ADDRESS && !CONFIG_XIAOZHI_NETWORK_ETHERNET && !CONFIG_IDF_TARGET_ESP32P4
+    if (g_cached_mac.empty()) {
+        return;
+    }
+    nvs_handle_t nvs_h;
+    if (nvs_open("sys_info", NVS_READWRITE, &nvs_h) == ESP_OK) {
+        nvs_set_str(nvs_h, "active_mac", g_cached_mac.c_str());
+        nvs_commit(nvs_h);
+        nvs_close(nvs_h);
+    }
+    g_needs_mac_probe = false;
 #endif
 }
 

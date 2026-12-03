@@ -1596,19 +1596,22 @@ bool Esp32SdMusic::Play()
         return false;
     }
     auto_next_scheduled_.store(false);
+    bool need_load = false;
     {
         std::lock_guard<std::mutex> lock(playlist_mutex_);
-
+        need_load = playlist_.empty();
+    }
+    if (need_load) {
+        ESP_LOGW(TAG, "Playlist empty — reloading");
+        LoadPlaylist();
+    }
+    {
+        std::lock_guard<std::mutex> lock(playlist_mutex_);
         if (playlist_.empty()) {
-            ESP_LOGW(TAG, "Playlist empty — reloading");
-            LoadPlaylist();
-            if (playlist_.empty()) {
-                ESP_LOGE(TAG, "No audio files found on SD");
-                EndTrackSwitch();
-                return false;
-            }
+            ESP_LOGE(TAG, "No audio files found on SD");
+            EndTrackSwitch();
+            return false;
         }
-
         if (current_index_ < 0)
             current_index_ = 0;
     }
@@ -1748,10 +1751,12 @@ void Esp32SdMusic::Pause()
 void Esp32SdMusic::Stop()
 {
     auto_next_scheduled_.store(false);
+    bool locked = BeginTrackSwitch();
     PlayerState st = state_.load();
 
     if (st == PlayerState::Stopped ||
         st == PlayerState::Error) {
+        if (locked) EndTrackSwitch();
         return;
     }
 
@@ -1759,6 +1764,7 @@ void Esp32SdMusic::Stop()
     state_.store(PlayerState::Stopped);
     StopStream();
     total_duration_ms_ = 0;
+    if (locked) EndTrackSwitch();
     ESP_LOGI(TAG, "SD music stopped successfully");
 }
 

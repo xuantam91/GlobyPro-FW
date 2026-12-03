@@ -9,6 +9,8 @@
 #include <vector>
 #include <string>
 #include <functional>
+#include <atomic>
+#include <esp_timer.h>
 
 #include "board.h"
 
@@ -33,6 +35,9 @@ public:
     virtual void SetInputGain(float gain);
     virtual void EnableInput(bool enable);
     virtual void EnableOutput(bool enable);
+    virtual void SetPaEnabled(bool enable) {}
+    virtual bool IsPaEnabled() const { return output_enabled_; }
+    inline int64_t last_write_time_us() const { return last_write_time_us_.load(); }
 
     virtual void OutputData(std::vector<int16_t>& data);
     virtual bool InputData(std::vector<int16_t>& data);
@@ -59,6 +64,7 @@ protected:
     bool input_reference_ = false;
     bool input_enabled_ = false;
     bool output_enabled_ = false;
+    std::atomic<int64_t> last_write_time_us_{0};
     int input_sample_rate_ = 0;
     int output_sample_rate_ = 0;
     int original_output_sample_rate_ = 0;

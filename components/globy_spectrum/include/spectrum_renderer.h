@@ -86,6 +86,10 @@ public:
     void SetBuffering(bool buffering) { buffering_ = buffering; }
     bool IsBuffering() const { return buffering_; }
 
+    /** Set optional RGB565 background strip for the bottom spectrum area (must hold LVGL lock). */
+    void SetStripBackground(const uint16_t* rgb565, int width, int height);
+    void ClearStripBackground();
+
 private:
     // ---- Bar drawing helpers ----
     void DrawBar(int x, int y, int bar_width, int bar_height,
@@ -110,6 +114,9 @@ private:
     // ---- LVGL objects ----
     lv_obj_t* canvas_        = nullptr;
     void*     canvas_buffer_ = nullptr;   // uint16_t* (RGB565) or uint8_t* (I1)
+    uint16_t* strip_bg_      = nullptr;
+    int       strip_bg_w_    = 0;
+    int       strip_bg_h_    = 0;
 
     // ---- Falling-block animation state (per bar) ----
     std::vector<int>      current_heights_;

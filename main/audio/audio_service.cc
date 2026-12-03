@@ -348,6 +348,7 @@ void AudioService::AudioOutputTask() {
             callbacks_.on_playback_progress(task.playback_id, task.media_position_ms);
         }
 
+        last_output_time_ = std::chrono::steady_clock::now();
         codec_->OutputData(task.pcm);
 
         /* Update the last output time */
@@ -538,7 +539,6 @@ void AudioService::SetDecodeSampleRate(int sample_rate, int frame_duration) {
         esp_opus_dec_close(opus_decoder_);
         opus_decoder_ = nullptr;
     }
-    decoder_lock.unlock();
     esp_opus_dec_cfg_t opus_dec_cfg = OPUS_DEC_CFG(sample_rate, frame_duration);
     auto ret = esp_opus_dec_open(&opus_dec_cfg, sizeof(esp_opus_dec_cfg_t), &opus_decoder_);
     if (opus_decoder_ == nullptr) {
@@ -810,6 +810,7 @@ void AudioService::ResetDecoder() {
         }
         decoder_lock.unlock();
         timestamp_queue_.clear();
+        audio_send_queue_.clear();
         audio_decode_queue_.clear();
         audio_playback_queue_.clear();
         audio_testing_queue_.clear();
@@ -845,10 +846,17 @@ void AudioService::CheckAndUpdateAudioPowerState() {
         // input task instead of closing the codec from the esp_timer task.
         xEventGroupSetBits(event_group_, AS_EVENT_AUDIO_INPUT_STOP_REQUEST);
     }
-    if (output_elapsed > AUDIO_POWER_TIMEOUT_MS && codec_->output_enabled()) {
+    int64_t codec_write_elapsed_ms = (codec_->last_write_time_us() > 0)
+        ? (esp_timer_get_time() - codec_->last_write_time_us()) / 1000
+        : output_elapsed;
+    int64_t effective_output_elapsed = std::min<int64_t>(output_elapsed, codec_write_elapsed_ms);
+    if (effective_output_elapsed > AUDIO_POWER_TIMEOUT_MS && codec_->output_enabled() && IsIdle()) {
         // Keep TX clock when duplex RX is active; otherwise RX may stall on some boards.
         if (!(codec_->duplex() && codec_->input_enabled())) {
             codec_->EnableOutput(false);
+        } else {
+            // Power down external speaker PA while keeping duplex I2S TX clock for RX.
+            codec_->SetPaEnabled(false);
         }
     }
     if (!codec_->input_enabled() && !codec_->output_enabled()) {

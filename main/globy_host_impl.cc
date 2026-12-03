@@ -18,10 +18,12 @@
 #include "assets/lang_config.h"
 
 #include <esp_app_desc.h>
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_lvgl_port.h>
 #include <esp_system.h>
 #include <esp_vfs_fat.h>
+#include <driver/usb_serial_jtag.h>
 #include <lvgl.h>
 
 extern "C" {
@@ -208,10 +210,7 @@ public:
     }
 
     void EnsureIdleForMedia() override {
-        auto& app = Application::GetInstance();
-        if (app.GetDeviceState() != kDeviceStateIdle) {
-            app.SetDeviceState(kDeviceStateIdle);
-        }
+        Application::GetInstance().StopAiForMedia();
     }
 
     void SetMediaOverlayActive(bool active) override {
@@ -445,10 +444,75 @@ public:
     }
 };
 
+static void StartHilSerialListener() {
+    xTaskCreate([](void*) {
+        if (!usb_serial_jtag_is_driver_installed()) {
+            usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+            if (usb_serial_jtag_driver_install(&cfg) != ESP_OK) {
+                vTaskDelete(nullptr);
+                return;
+            }
+        }
+        std::string line;
+        uint8_t ch = 0;
+        while (true) {
+            int n = usb_serial_jtag_read_bytes(&ch, 1, pdMS_TO_TICKS(100));
+            if (n < 0) {
+                vTaskDelay(pdMS_TO_TICKS(50));
+                continue;
+            }
+            if (n == 0) continue;
+            if (ch == '\r' || ch == '\n') {
+                if (line.rfind("HIL:", 0) == 0) {
+                    std::string cmd = line;
+                    Application::GetInstance().Schedule([cmd]() {
+                        auto& app = Application::GetInstance();
+                        auto& board = Board::GetInstance();
+                        if (cmd == "HIL:STATUS") {
+                            auto* codec = board.GetAudioCodec();
+                            int batt = 0;
+                            bool chg = false, dis = false;
+                            board.GetBatteryLevel(batt, chg, dis);
+                            ESP_LOGI("HIL", "HIL_ACK STATUS state=%d free_sram=%u min_sram=%u psram_free=%u batt=%d pa=%d out=%d",
+                                     static_cast<int>(app.GetDeviceState()),
+                                     static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                                     static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                                     static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),
+                                     batt,
+                                     codec ? (codec->IsPaEnabled() ? 1 : 0) : -1,
+                                     codec ? (codec->output_enabled() ? 1 : 0) : -1);
+                        } else if (cmd == "HIL:AI") {
+                            app.WakeWordInvoke("Hello Globy, say hi in 3 words.");
+                            ESP_LOGI("HIL", "HIL_ACK AI_STARTED");
+                        } else if (cmd == "HIL:AI_STOP") {
+                            app.StopAiSession();
+                            ESP_LOGI("HIL", "HIL_ACK AI_STOPPED");
+                        } else if (cmd == "HIL:SLEEP") {
+                            if (auto* d = board.GetDisplay()) d->SetPowerSaveMode(true);
+                            if (auto* bl = board.GetBacklight()) bl->SetBrightness(0);
+                            ESP_LOGI("HIL", "HIL_ACK SLEEP_ON");
+                        } else if (cmd == "HIL:WAKE") {
+                            if (auto* d = board.GetDisplay()) d->SetPowerSaveMode(false);
+                            if (auto* bl = board.GetBacklight()) bl->RestoreBrightness();
+                            ESP_LOGI("HIL", "HIL_ACK SLEEP_OFF");
+                        } else {
+                            GlobyBridge::GetInstance().HandleHilCommand(cmd);
+                        }
+                    });
+                }
+                line.clear();
+            } else if (line.size() < 96) {
+                line.push_back(static_cast<char>(ch));
+            }
+        }
+    }, "hil_serial", 4096, nullptr, 2, nullptr);
+}
+
 void InitGlobyHost() {
     static GlobyHostImpl s_host;
     GlobyBridge::GetInstance().Initialize(&s_host);
     GlobyBridge::GetInstance().OnRegisterMcpTools();
+    StartHilSerialListener();
 }
 
 } // namespace globy

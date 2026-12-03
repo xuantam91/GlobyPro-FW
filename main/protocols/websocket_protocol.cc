@@ -109,27 +109,30 @@ bool WebsocketProtocol::OpenAudioChannel() {
         if (binary) {
             if (on_incoming_audio_ != nullptr) {
                 if (version_ == 2) {
-                    BinaryProtocol2* bp2 = (BinaryProtocol2*)data;
-                    bp2->version = ntohs(bp2->version);
-                    bp2->type = ntohs(bp2->type);
-                    bp2->timestamp = ntohl(bp2->timestamp);
-                    bp2->payload_size = ntohl(bp2->payload_size);
-                    auto payload = (uint8_t*)bp2->payload;
+                    if (len < sizeof(BinaryProtocol2)) return;
+                    BinaryProtocol2 hdr{};
+                    memcpy(&hdr, data, sizeof(BinaryProtocol2));
+                    uint32_t ts = ntohl(hdr.timestamp);
+                    uint32_t psz = ntohl(hdr.payload_size);
+                    if (psz > len - sizeof(BinaryProtocol2)) return;
+                    const uint8_t* payload = reinterpret_cast<const uint8_t*>(data) + sizeof(BinaryProtocol2);
                     on_incoming_audio_(std::make_unique<AudioStreamPacket>(AudioStreamPacket{
                         .sample_rate = server_sample_rate_,
                         .frame_duration = server_frame_duration_,
-                        .timestamp = bp2->timestamp,
-                        .payload = std::vector<uint8_t>(payload, payload + bp2->payload_size)}));
+                        .timestamp = ts,
+                        .payload = std::vector<uint8_t>(payload, payload + psz)}));
                 } else if (version_ == 3) {
-                    BinaryProtocol3* bp3 = (BinaryProtocol3*)data;
-                    bp3->type = bp3->type;
-                    bp3->payload_size = ntohs(bp3->payload_size);
-                    auto payload = (uint8_t*)bp3->payload;
+                    if (len < sizeof(BinaryProtocol3)) return;
+                    BinaryProtocol3 hdr{};
+                    memcpy(&hdr, data, sizeof(BinaryProtocol3));
+                    uint16_t psz = ntohs(hdr.payload_size);
+                    if (psz > len - sizeof(BinaryProtocol3)) return;
+                    const uint8_t* payload = reinterpret_cast<const uint8_t*>(data) + sizeof(BinaryProtocol3);
                     on_incoming_audio_(std::make_unique<AudioStreamPacket>(AudioStreamPacket{
                         .sample_rate = server_sample_rate_,
                         .frame_duration = server_frame_duration_,
                         .timestamp = 0,
-                        .payload = std::vector<uint8_t>(payload, payload + bp3->payload_size)}));
+                        .payload = std::vector<uint8_t>(payload, payload + psz)}));
                 } else {
                     on_incoming_audio_(std::make_unique<AudioStreamPacket>(AudioStreamPacket{
                         .sample_rate = server_sample_rate_,

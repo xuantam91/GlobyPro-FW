@@ -365,8 +365,10 @@ bool GlobyBridge::OnVolumeClick(int direction) {
         sd_music_->GetState() == Esp32SdMusic::PlayerState::Paused)) {
         StartMediaLoadingVisualizer(MediaType::SdMusic, "");
         if (host_) host_->ShowNotification(direction > 0 ? "Prev" : "Next");
-        if (direction > 0) sd_music_->Prev();
-        else sd_music_->Next();
+        bool ok = (direction > 0) ? sd_music_->Prev() : sd_music_->Next();
+        if (!ok) {
+            EndMediaLoading(true);
+        }
         return true;
     }
     if (music_ && (music_->IsPlaying() || music_->IsDownloading())) {
@@ -435,6 +437,57 @@ bool GlobyBridge::OnVolumeLongPress(int direction) {
     host_->SetVolume(vol);
     host_->ShowNotification("Volume: " + std::to_string(vol) + "%");
     return true;
+}
+
+void GlobyBridge::HandleHilCommand(const std::string& cmd) {
+    if (cmd == "HIL:FOCUS") {
+        GlobyFocus::GetInstance().OpenOverlay();
+        bool started = GlobyFocus::GetInstance().Start(1, "HIL Test");
+        ESP_LOGI(TAG, "HIL_ACK FOCUS_STARTED ok=%d", started ? 1 : 0);
+    } else if (cmd == "HIL:FOCUS_PAUSE") {
+        bool ok = GlobyFocus::GetInstance().Pause();
+        ESP_LOGI(TAG, "HIL_ACK FOCUS_PAUSED ok=%d", ok ? 1 : 0);
+    } else if (cmd == "HIL:FOCUS_RESUME") {
+        bool ok = GlobyFocus::GetInstance().Resume();
+        ESP_LOGI(TAG, "HIL_ACK FOCUS_RESUMED ok=%d", ok ? 1 : 0);
+    } else if (cmd == "HIL:FOCUS_STOP") {
+        GlobyFocus::GetInstance().Stop(true);
+        GlobyFocus::GetInstance().CloseOverlay();
+        ESP_LOGI(TAG, "HIL_ACK FOCUS_STOPPED");
+    } else if (cmd == "HIL:LEARN_VOCAB") {
+        GlobyLearn::GetInstance().OpenSection(GlobyLearn::Section::Vocabulary);
+        GlobyLearn::GetInstance().StepVocabulary(1);
+        ESP_LOGI(TAG, "HIL_ACK LEARN_VOCAB");
+    } else if (cmd == "HIL:LEARN_PRES") {
+        GlobyLearn::GetInstance().OpenSection(GlobyLearn::Section::Presentation);
+        ESP_LOGI(TAG, "HIL_ACK LEARN_PRES");
+    } else if (cmd == "HIL:LEARN_SPEAK") {
+        GlobyLearn::GetInstance().OpenSection(GlobyLearn::Section::Speaking);
+        ESP_LOGI(TAG, "HIL_ACK LEARN_SPEAK");
+    } else if (cmd == "HIL:LEARN_LINK") {
+        GlobyLearn::GetInstance().OpenSection(GlobyLearn::Section::Pairing);
+        ESP_LOGI(TAG, "HIL_ACK LEARN_LINK");
+    } else if (cmd == "HIL:LEARN_CLOSE") {
+        GlobyLearn::GetInstance().CloseOverlay();
+        ESP_LOGI(TAG, "HIL_ACK LEARN_CLOSED");
+    } else if (cmd == "HIL:MUSIC") {
+        StopOtherMedia(MediaType::OnlineMusic);
+        if (host_) host_->EnsureIdleForMedia();
+        bool ok = music_ ? music_->Download("Baby Shark") : false;
+        ESP_LOGI(TAG, "HIL_ACK MUSIC_STARTED ok=%d", ok ? 1 : 0);
+    } else if (cmd == "HIL:RADIO") {
+        StopOtherMedia(MediaType::Radio);
+        if (host_) host_->EnsureIdleForMedia();
+        bool ok = false;
+        if (radio_) {
+            ok = radio_->PlayStation("VOV HN");
+            if (!ok) ok = radio_->NextStation();
+        }
+        ESP_LOGI(TAG, "HIL_ACK RADIO_STARTED ok=%d", ok ? 1 : 0);
+    } else if (cmd == "HIL:STOP_MEDIA") {
+        StopAllMedia();
+        ESP_LOGI(TAG, "HIL_ACK MEDIA_STOPPED");
+    }
 }
 
 } // namespace globy

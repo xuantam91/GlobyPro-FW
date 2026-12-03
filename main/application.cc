@@ -210,8 +210,8 @@ void Application::Initialize() {
 }
 
 void Application::Run() {
-    // Set the priority of the main task to 10
-    vTaskPrioritySet(nullptr, 10);
+    // Keep main task below audio_input (8) and above lvgl/audio_output (4)
+    vTaskPrioritySet(nullptr, 5);
 
     const EventBits_t ALL_EVENTS =
         MAIN_EVENT_SCHEDULE | MAIN_EVENT_SEND_AUDIO | MAIN_EVENT_WAKE_WORD_DETECTED |
@@ -546,6 +546,30 @@ void Application::CheckNewVersion() {
         retry_count = 0;
         retry_delay = 10;  // Reset retry delay
 
+        if (SystemInfo::NeedsMacProbe()) {
+            if (ota_->HasActivationCode() || ota_->HasActivationChallenge()) {
+                ESP_LOGI(TAG, "Original MAC not activated; probing MAC+1 against OTA server");
+                if (SystemInfo::SwitchProbeMacToPlusOne()) {
+                    auto probe_check = ota_->CheckVersion();
+                    if (!probe_check) {
+                        ESP_LOGW(TAG, "MAC+1 probe request failed: %s",
+                                 probe_check.error().ToString().c_str());
+                        vTaskDelay(pdMS_TO_TICKS(3000));
+                        continue;
+                    }
+                    if (!ota_->HasActivationCode() && !ota_->HasActivationChallenge()) {
+                        ESP_LOGI(TAG, "MAC+1 is activated; committed MAC+1 to NVS");
+                    } else {
+                        ESP_LOGI(TAG, "Neither MAC activated; committed MAC+1 as default to NVS");
+                    }
+                    SystemInfo::CommitActiveMacToNvs();
+                }
+            } else {
+                ESP_LOGI(TAG, "Original MAC is activated; committed Original MAC to NVS");
+                SystemInfo::CommitActiveMacToNvs();
+            }
+        }
+
         // Dual OTA: check custom Globy OTA endpoint on an independent Ota instance
         // so base activation/mqtt/websocket/time state in ota_ is never overwritten.
         {
@@ -650,7 +674,11 @@ void Application::InitializeProtocol() {
     });
 
     protocol_->OnAudioChannelClosed([this, &board]() {
-        board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+        if (!globy::GlobyBridge::GetInstance().IsMediaActive()) {
+            board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+        } else {
+            board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
+        }
         Schedule([this]() {
             auto display = Board::GetInstance().GetDisplay();
             display->SetChatMessage("system", "");
@@ -705,11 +733,21 @@ void Application::InitializeProtocol() {
             }
             if (strcmp(state->valuestring, "start") == 0) {
                 Schedule([this]() {
+                    if (globy::GlobyBridge::GetInstance().IsMediaActive()) {
+                        AbortSpeaking(kAbortReasonNone);
+                        return;
+                    }
                     aborted_ = false;
                     SetDeviceState(kDeviceStateSpeaking);
                 });
             } else if (strcmp(state->valuestring, "stop") == 0) {
                 Schedule([this]() {
+                    if (globy::GlobyBridge::GetInstance().IsMediaActive()) {
+                        if (GetDeviceState() != kDeviceStateIdle) {
+                            SetDeviceState(kDeviceStateIdle);
+                        }
+                        return;
+                    }
                     if (GetDeviceState() == kDeviceStateSpeaking) {
                         if (listening_mode_ == kListeningModeManualStop) {
                             SetDeviceState(kDeviceStateIdle);
@@ -729,6 +767,9 @@ void Application::InitializeProtocol() {
                     ESP_LOGI(TAG, "<< %s", text->valuestring);
                     Schedule([display, message = std::string(text->valuestring),
                               glyphs = std::move(glyphs), bpp]() {
+                        if (globy::GlobyBridge::GetInstance().IsMediaActive()) {
+                            return;
+                        }
                         display->AddTextGlyphs(glyphs, bpp);
                         if (!globy::GlobyBridge::GetInstance().IsLearnOverlayVisible()) {
                             display->SetChatMessage("assistant", message.c_str());
@@ -783,8 +824,12 @@ void Application::InitializeProtocol() {
             auto message = cJSON_GetObjectItem(root, "message");
             auto emotion = cJSON_GetObjectItem(root, "emotion");
             if (cJSON_IsString(status) && cJSON_IsString(message) && cJSON_IsString(emotion)) {
-                Alert(status->valuestring, message->valuestring, emotion->valuestring,
-                      Lang::Sounds::OGG_VIBRATION);
+                std::string st = status->valuestring;
+                std::string msg = message->valuestring;
+                std::string emo = emotion->valuestring;
+                Schedule([this, st, msg, emo]() {
+                    Alert(st.c_str(), msg.c_str(), emo.c_str(), Lang::Sounds::OGG_VIBRATION);
+                });
             } else {
                 ESP_LOGW(TAG, "Alert command requires status, message and emotion");
             }
@@ -1335,6 +1380,28 @@ void Application::AbortSpeaking(AbortReason reason) {
     }
 }
 
+void Application::StopAiForMedia() {
+    Schedule([this]() {
+        if (GetDeviceState() == kDeviceStateSpeaking) {
+            AbortSpeaking(kAbortReasonNone);
+        }
+        if (protocol_ && protocol_->IsAudioChannelOpened()) {
+            protocol_->CloseAudioChannel();
+        }
+        audio_service_.ResetDecoder();
+        if (globy::GlobyBridge::GetInstance().IsMediaActive()) {
+            Board::GetInstance().SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
+        }
+        if (GetDeviceState() != kDeviceStateIdle) {
+            SetDeviceState(kDeviceStateIdle);
+        }
+        auto display = Board::GetInstance().GetDisplay();
+        if (display) {
+            display->SetChatMessage("assistant", "");
+        }
+    });
+}
+
 void Application::SetListeningMode(ListeningMode mode) {
     listening_mode_ = mode;
     SetDeviceState(kDeviceStateListening);
@@ -1427,6 +1494,7 @@ void Application::StopAiSession() {
         if (protocol_ && protocol_->IsAudioChannelOpened()) {
             protocol_->CloseAudioChannel();
         }
+        audio_service_.ResetDecoder();
         if (GetDeviceState() != kDeviceStateIdle) {
             SetDeviceState(kDeviceStateIdle);
         }
@@ -1528,6 +1596,7 @@ void Application::SetAecMode(AecMode mode) {
         if (protocol_ && protocol_->IsAudioChannelOpened()) {
             protocol_->CloseAudioChannel();
         }
+        audio_service_.ResetDecoder();
     });
 }
 
@@ -1542,6 +1611,7 @@ void Application::ResetProtocol() {
         if (protocol_ && protocol_->IsAudioChannelOpened()) {
             protocol_->CloseAudioChannel();
         }
+        audio_service_.ResetDecoder();
         // Reset protocol
         protocol_.reset();
     });

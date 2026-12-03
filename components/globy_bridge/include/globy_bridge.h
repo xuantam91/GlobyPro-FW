@@ -48,6 +48,7 @@ public:
     bool OnPowerDoubleClick();
     bool OnVolumeClick(int direction);      // +1 = Vol+/Prev, -1 = Vol-/Next
     bool OnVolumeLongPress(int direction);  // +1 = Vol+, -1 = Vol-
+    void HandleHilCommand(const std::string& cmd);
 
     // SD Card registration from board
     void SetSdCard(SdCard* sdcard) { sdcard_ = sdcard; }

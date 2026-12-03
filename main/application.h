@@ -91,6 +91,7 @@ public:
     void DismissAlert();
 
     void AbortSpeaking(AbortReason reason);
+    void StopAiForMedia();
 
     /**
      * Toggle chat state (event-based, thread-safe)

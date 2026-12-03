@@ -67,6 +67,7 @@ public:
 private:
     EventGroupHandle_t event_group_;
     esp_timer_handle_t timer_handle_ = nullptr;
+    esp_timer_handle_t roam_timer_handle_ = nullptr;
     esp_event_handler_instance_t instance_any_id_ = nullptr;
     esp_event_handler_instance_t instance_got_ip_ = nullptr;
     esp_netif_t* station_netif_ = nullptr;
@@ -91,10 +92,15 @@ private:
     bool was_connected_ = false;  // Track if we were connected before disconnection
     bool use_saved_channels_scan_ = true;       // First scan uses saved channels when known
     bool last_scan_used_saved_channels_ = false;
+    bool roaming_scan_in_progress_ = false;
+    int weak_rssi_streak_ = 0;
+    int8_t pre_roam_rssi_ = -127;
+    int64_t last_roam_time_us_ = 0;
 
     void StartScan();
     void HandleScanResult();
     void StartConnect();
+    void CheckRoaming();
     void UpdateScanInterval();  // Exponential backoff for scan interval
     static void WifiEventHandler(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data);
     static void IpEventHandler(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data);

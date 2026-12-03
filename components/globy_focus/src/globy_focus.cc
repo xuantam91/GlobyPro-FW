@@ -23,20 +23,8 @@ namespace globy {
 namespace {
 constexpr int kDailyStudyGoal = 3;
 
-const lv_image_dsc_t* MascotFor(GlobyFocus::State st, FocusMode mode) {
-    switch (st) {
-        case GlobyFocus::State::Running:
-            if (mode == FocusMode::Play) return &kMascotPlay;
-            if (mode == FocusMode::Break) return &kMascotBreak;
-            return &kMascotStudy;
-        case GlobyFocus::State::Paused:
-        case GlobyFocus::State::CancelConfirm:
-            return &kMascotPaused;
-        case GlobyFocus::State::Completed:
-            return &kMascotCompleted;
-        default:
-            return &kMascotReady;
-    }
+const lv_image_dsc_t* MascotFor(GlobyFocus::State /*st*/, FocusMode /*mode*/) {
+    return &kFocusCompanionMascot;
 }
 
 const char* ModeIcon(FocusMode mode) {
@@ -156,12 +144,38 @@ void GlobyFocus::TimerCallback(void* arg) {
 }
 
 void GlobyFocus::OnTick() {
+    if (state_ == State::Completed) {
+        if (completed_deadline_us_ > 0 && esp_timer_get_time() >= completed_deadline_us_) {
+            completed_deadline_us_ = 0;
+            if (tick_timer_) esp_timer_stop(tick_timer_);
+            state_ = State::ModeSelect;
+            CloseOverlay();
+        }
+        return;
+    }
     if (state_ != State::Running) return;
     int64_t now_us = esp_timer_get_time();
     int64_t diff_us = end_time_us_ - now_us;
     int new_rem = (diff_us > 0) ? static_cast<int>((diff_us + 999999LL) / 1000000LL) : 0;
     if (new_rem != remaining_sec_) {
         remaining_sec_ = std::max(0, new_rem);
+        if (remaining_sec_ > 0 && host_) {
+            if (!halfway_alert_fired_ && total_sec_ >= 120 && remaining_sec_ <= total_sec_ / 2) {
+                halfway_alert_fired_ = true;
+                host_->PlayBuiltinSound("popup");
+                host_->ShowNotification("Halfway there!");
+            }
+            if (!five_min_alert_fired_ && total_sec_ > 5 * 60 && remaining_sec_ <= 5 * 60) {
+                five_min_alert_fired_ = true;
+                host_->PlayBuiltinSound("popup");
+                host_->ShowNotification("5 minutes left!");
+            }
+            if (!one_min_alert_fired_ && total_sec_ > 60 && remaining_sec_ <= 60) {
+                one_min_alert_fired_ = true;
+                host_->PlayBuiltinSound("alarm");
+                host_->ShowNotification("1 minute left!");
+            }
+        }
         if (overlay_visible_) {
             UpdateUi();
         }
@@ -174,10 +188,12 @@ void GlobyFocus::OnTick() {
 void GlobyFocus::HandleCompleted() {
     if (completion_fired_) return;
     completion_fired_ = true;
+    state_ = State::Completed;
+    completed_deadline_us_ = esp_timer_get_time() + 30LL * 1000000LL;
     if (tick_timer_) {
         esp_timer_stop(tick_timer_);
+        esp_timer_start_periodic(tick_timer_, 500000ULL);
     }
-    state_ = State::Completed;
     CheckDailyReset();
     const int mins = std::max(1, total_sec_ / 60);
     if (mode_ == FocusMode::Study) {
@@ -196,6 +212,8 @@ void GlobyFocus::HandleCompleted() {
     }
     if (overlay_visible_) {
         UpdateUi();
+    } else {
+        OpenOverlay();
     }
     if (mode_ == FocusMode::Study && completion_cb_) {
         completion_cb_(mins);
@@ -353,6 +371,11 @@ bool GlobyFocus::DeleteCurrentAlarm() {
 }
 
 void GlobyFocus::CloseOverlay() {
+    if (state_ == State::Completed) {
+        completed_deadline_us_ = 0;
+        if (tick_timer_) esp_timer_stop(tick_timer_);
+        state_ = State::ModeSelect;
+    }
     overlay_visible_ = false;
     DestroyUi();
 }
@@ -388,6 +411,12 @@ bool GlobyFocus::Start(int minutes, const std::string& label) {
     }
 
     completion_fired_ = false;
+    completed_deadline_us_ = 0;
+    if (remaining_sec_ >= total_sec_) {
+        halfway_alert_fired_ = false;
+        five_min_alert_fired_ = false;
+        one_min_alert_fired_ = false;
+    }
     end_time_us_ = esp_timer_get_time() + static_cast<int64_t>(remaining_sec_) * 1000000LL;
     state_ = State::Running;
 
@@ -421,6 +450,12 @@ bool GlobyFocus::Pause() {
 bool GlobyFocus::Resume() {
     if (state_ != State::Paused) return false;
     completion_fired_ = false;
+    completed_deadline_us_ = 0;
+    if (remaining_sec_ >= total_sec_) {
+        halfway_alert_fired_ = false;
+        five_min_alert_fired_ = false;
+        one_min_alert_fired_ = false;
+    }
     end_time_us_ = esp_timer_get_time() + static_cast<int64_t>(remaining_sec_) * 1000000LL;
     state_ = State::Running;
     if (tick_timer_) {
@@ -437,6 +472,7 @@ bool GlobyFocus::Stop(bool close_ui) {
     }
     is_custom_duration_ = false;
     completion_fired_ = false;
+    completed_deadline_us_ = 0;
     const auto& theme = GetFocusTheme(mode_);
     duration_idx_ = std::clamp(duration_idx_, 0, theme.duration_count - 1);
     total_sec_ = theme.durations[duration_idx_] * 60;
@@ -493,6 +529,8 @@ bool GlobyFocus::CyclePreset(int delta) {
         return true;
     }
     if (state_ == State::Completed) {
+        completed_deadline_us_ = 0;
+        if (tick_timer_) esp_timer_stop(tick_timer_);
         state_ = State::ModeSelect;
         if (overlay_visible_) UpdateUi();
         return true;
@@ -563,12 +601,15 @@ bool GlobyFocus::OnPowerClick() {
             return Resume();
         case State::CancelConfirm:
             if (pre_cancel_state_ == State::Running) {
+                state_ = State::Paused;
                 return Resume();
             }
             state_ = State::Paused;
             UpdateUi();
             return true;
         case State::Completed:
+            completed_deadline_us_ = 0;
+            if (tick_timer_) esp_timer_stop(tick_timer_);
             if (mode_ == FocusMode::Study) {
                 SelectMode(FocusMode::Break);
                 state_ = State::DurationSelect;
@@ -593,7 +634,14 @@ bool GlobyFocus::OnVolumeClick(int direction) {
         if (direction < 0) {
             Stop(true);
         } else {
-            OnPowerClick();
+            // Vol+: Exit overlay while keeping timer running in background
+            if (pre_cancel_state_ == State::Running) {
+                state_ = State::Paused;
+                Resume();
+            } else {
+                state_ = State::Paused;
+            }
+            CloseOverlay();
         }
         return true;
     }
@@ -609,7 +657,17 @@ bool GlobyFocus::OnVolumeClick(int direction) {
 bool GlobyFocus::OnVolumeLongPress(int direction) {
     if (!overlay_visible_) return false;
     if (state_ == State::CancelConfirm) {
-        Stop(true);
+        if (direction < 0) {
+            Stop(true);
+        } else {
+            if (pre_cancel_state_ == State::Running) {
+                state_ = State::Paused;
+                Resume();
+            } else {
+                state_ = State::Paused;
+            }
+            CloseOverlay();
+        }
         return true;
     }
     if ((state_ == State::AlarmEditHour || state_ == State::AlarmEditMin) && direction > 0) {
@@ -669,7 +727,7 @@ std::string GlobyFocus::GetStatusJson() const {
 
 void GlobyFocus::CreateUi() {
     if (!host_ || overlay_) return;
-    if (!host_->LockDisplay(500)) return;
+    if (!host_->LockDisplay(2000)) return;
 
     const int w = host_->GetDisplayWidth();
     const int h = host_->GetDisplayHeight();
@@ -836,6 +894,7 @@ void GlobyFocus::CreateUi() {
     lv_arc_set_rotation(arc_, 270);
     lv_arc_set_bg_angles(arc_, 0, 360);
     lv_arc_set_range(arc_, 0, 1000);
+    lv_arc_set_mode(arc_, LV_ARC_MODE_REVERSE);
     lv_obj_remove_style(arc_, nullptr, LV_PART_KNOB);
     lv_obj_clear_flag(arc_, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_arc_width(arc_, 14, LV_PART_MAIN);
@@ -843,7 +902,7 @@ void GlobyFocus::CreateUi() {
     lv_obj_set_style_arc_rounded(arc_, true, LV_PART_INDICATOR);
 
     mascot_img_ = lv_image_create(overlay_);
-    lv_image_set_src(mascot_img_, &kMascotReady);
+    lv_image_set_src(mascot_img_, &kFocusCompanionMascot);
     lv_obj_align_to(mascot_img_, arc_, LV_ALIGN_CENTER, 0, -40);
 
     time_label_ = lv_label_create(overlay_);
@@ -893,7 +952,7 @@ void GlobyFocus::CreateUi() {
 
     // 6. Cancel Confirm View
     cancel_box_ = lv_obj_create(overlay_);
-    lv_obj_set_size(cancel_box_, w - 40, 140);
+    lv_obj_set_size(cancel_box_, w - 36, 152);
     lv_obj_align(cancel_box_, LV_ALIGN_CENTER, 0, 0);
     lv_obj_set_style_bg_color(cancel_box_, lv_color_hex(0x182F49), 0);
     lv_obj_set_style_border_width(cancel_box_, 2, 0);
@@ -908,14 +967,14 @@ void GlobyFocus::CreateUi() {
     cancel_title_ = lv_label_create(cancel_box_);
     lv_obj_set_style_text_font(cancel_title_, &lv_font_montserrat_20, 0);
     lv_obj_set_style_text_color(cancel_title_, lv_color_hex(0xFFFFFF), 0);
-    lv_label_set_text(cancel_title_, "End Timer?");
+    lv_label_set_text(cancel_title_, "Exit Timer?");
 
     cancel_sub_ = lv_label_create(cancel_box_);
-    lv_obj_set_width(cancel_sub_, w - 68);
+    lv_obj_set_width(cancel_sub_, w - 56);
     lv_obj_set_style_text_align(cancel_sub_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(cancel_sub_, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(cancel_sub_, lv_color_hex(0x9BD9F8), 0);
-    lv_label_set_text(cancel_sub_, "PWR: Keep Going\nVol-: Exit & Reset");
+    lv_label_set_text(cancel_sub_, "Vol+: Run in background\nVol-: Reset & Exit\nPWR: Resume");
 
     // 7. Completed Celebration View
     complete_box_ = lv_obj_create(overlay_);
@@ -960,7 +1019,7 @@ void GlobyFocus::CreateUi() {
 
 void GlobyFocus::DestroyUi() {
     if (!overlay_ || !host_) return;
-    if (host_->LockDisplay(500)) {
+    if (host_->LockDisplay(2000)) {
         lv_obj_delete(overlay_);
         overlay_ = nullptr;
         mode_box_ = nullptr;

@@ -543,8 +543,20 @@ void AfeAudioEngine::EncodeWakeWordData() {
         return;
     }
 
+    // Wait for any previous encode task to finish before reusing static task buffer/stack
+    for (int i = 0; i < 50 && wake_word_encode_running_.load(); ++i) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    if (wake_word_encode_running_.load()) {
+        ESP_LOGW(TAG, "Previous wake word encode task still active, skipping");
+        return;
+    }
+
     const size_t stack_size = 4096 * 6;
-    wake_word_opus_.clear();
+    {
+        std::lock_guard<std::mutex> lock(wake_word_mutex_);
+        wake_word_opus_.clear();
+    }
     if (wake_word_encode_task_stack_ == nullptr) {
         wake_word_encode_task_stack_ =
             static_cast<StackType_t*>(heap_caps_malloc(stack_size, MALLOC_CAP_SPIRAM));
@@ -556,6 +568,7 @@ void AfeAudioEngine::EncodeWakeWordData() {
         assert(wake_word_encode_task_buffer_ != nullptr);
     }
 
+    wake_word_encode_running_.store(true);
     wake_word_encode_task_ = xTaskCreateStatic(
         [](void* arg) {
             auto* engine = static_cast<AfeAudioEngine*>(arg);
@@ -572,6 +585,7 @@ void AfeAudioEngine::EncodeWakeWordData() {
                     engine->wake_word_opus_.emplace_back();
                     engine->wake_word_cv_.notify_all();
                 }
+                engine->wake_word_encode_running_.store(false);
                 vTaskDelete(nullptr);
                 return;
             }
@@ -619,6 +633,7 @@ void AfeAudioEngine::EncodeWakeWordData() {
                 engine->wake_word_opus_.emplace_back();
                 engine->wake_word_cv_.notify_all();
             }
+            engine->wake_word_encode_running_.store(false);
             vTaskDelete(nullptr);
         },
         "encode_wake_word", stack_size, this, 2, wake_word_encode_task_stack_,
