@@ -931,6 +931,12 @@ void Application::HandleToggleChatEvent() {
     }
 
     if (!protocol_) {
+        if (offline_mode_) {
+            if (auto display = Board::GetInstance().GetDisplay()) {
+                display->ShowNotification("Offline Mode — Open Menu", 2500);
+            }
+            return;
+        }
         ESP_LOGE(TAG, "Protocol not initialized");
         return;
     }
@@ -991,6 +997,12 @@ void Application::HandleStartListeningEvent() {
     }
 
     if (!protocol_) {
+        if (offline_mode_) {
+            if (auto display = Board::GetInstance().GetDisplay()) {
+                display->ShowNotification("Offline Mode — Open Menu", 2500);
+            }
+            return;
+        }
         ESP_LOGE(TAG, "Protocol not initialized");
         return;
     }

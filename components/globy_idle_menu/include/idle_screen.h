@@ -78,6 +78,7 @@ public:
     bool SelectMainMenuItem();
     void SetMainMenuSelectCallback(std::function<void(MainMenuItem)> cb);
     bool SetMainMenuPicker(const std::string& title, const std::string& value);
+    bool SetLevelAdjustPicker(const std::string& title, const char* icon, int percent);
     bool SetCardMenuPicker(const std::string& title,
                            const std::vector<CardMenuItem>& items,
                            int selected_index,
@@ -98,10 +99,12 @@ private:
     std::string GetCurrentDate();
     std::string GetWeekDay();
     void ApplyThemeStyles();
+    void DestroyLevelAdjustCard();
     std::string BuildGreetingText(int second) const;
     std::string BuildAlarmText(time_t trigger_time, const std::string& message) const;
     void SelectRandomGreetingTemplate();
     void UpdateMainMenuStyles();
+    bool IsMainMenuItemDisabled(int index) const;
 #ifdef CONFIG_ENABLE_IDLE_SCREEN
     void AnimateFlip(lv_obj_t* label, const char* new_text);
 #endif
@@ -139,6 +142,7 @@ private:
     lv_obj_t* weekday_chip_;
     lv_obj_t* date_chip_;
     lv_obj_t* day_night_icon_img_;
+    lv_obj_t* offline_hero_icon_lbl_ = nullptr;
     lv_obj_t* companion_card_;
     lv_obj_t* companion_mascot_img_;
     lv_obj_t* companion_icon_lbl_;
@@ -159,6 +163,11 @@ private:
     std::array<lv_obj_t*, 3> card_picker_cards_{};
     std::array<lv_obj_t*, 3> card_picker_icons_{};
     std::array<lv_obj_t*, 3> card_picker_labels_{};
+    lv_obj_t* level_card_ = nullptr;
+    lv_obj_t* level_title_lbl_ = nullptr;
+    lv_obj_t* level_icon_lbl_ = nullptr;
+    lv_obj_t* level_pct_lbl_ = nullptr;
+    std::array<lv_obj_t*, 10> level_pills_{};
 #else
     void* idle_container_;
     void* background_img_;

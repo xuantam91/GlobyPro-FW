@@ -112,31 +112,11 @@ bool GlobyMenuController::RefreshMenuPickerDisplay() {
 
     if (picker_ctx_ == MenuPickerContext::VolumeAdjust && host_) {
         int vol_pct = std::clamp(host_->GetVolume(), 0, 100);
-        int knob_pos = (vol_pct * 14) / 100;
-        std::string slider = "[";
-        for (int i = 0; i < 15; ++i) {
-            if (i == knob_pos) slider += "O";
-            else if (i < knob_pos) slider += "=";
-            else slider += "-";
-        }
-        slider += "]";
-        lines = "#1E7BFF " + slider + " " + std::to_string(vol_pct) +
-                "% #\n\n#5E7E9E Vol+/Vol- to adjust\nPress Power to OK #\n";
-        return idle_screen_->SetMainMenuPicker(picker_title_, lines);
+        return idle_screen_->SetLevelAdjustPicker("Volume", MATERIAL_SYMBOLS_VOLUME_UP, vol_pct);
     }
     if (picker_ctx_ == MenuPickerContext::BrightnessAdjust && host_) {
         int bri_pct = std::clamp(host_->GetBrightness(), 0, 100);
-        int knob_pos = (bri_pct * 14) / 100;
-        std::string slider = "[";
-        for (int i = 0; i < 15; ++i) {
-            if (i == knob_pos) slider += "O";
-            else if (i < knob_pos) slider += "=";
-            else slider += "-";
-        }
-        slider += "]";
-        lines = "#1E7BFF " + slider + " " + std::to_string(bri_pct) +
-                "% #\n\n#5E7E9E Vol+/Vol- to adjust\nPress Power to OK #\n";
-        return idle_screen_->SetMainMenuPicker(picker_title_, lines);
+        return idle_screen_->SetLevelAdjustPicker("Brightness", MATERIAL_SYMBOLS_BRIGHTNESS_6, bri_pct);
     }
 
     constexpr int kPageSize = 5;
@@ -350,7 +330,7 @@ bool GlobyMenuController::MoveMenuPicker(int delta) {
         return RefreshMenuPickerDisplay();
     }
     if (picker_ctx_ == MenuPickerContext::BrightnessAdjust && host_) {
-        int br = std::clamp(host_->GetBrightness() + (delta < 0 ? 10 : -10), 10, 100);
+        int br = std::clamp(host_->GetBrightness() + (delta < 0 ? 5 : -5), 5, 100);
         host_->SetBrightness(br);
         picker_items_[0] = "Brightness: " + std::to_string(br) + "%";
         return RefreshMenuPickerDisplay();
@@ -362,6 +342,9 @@ bool GlobyMenuController::MoveMenuPicker(int delta) {
 }
 
 bool GlobyMenuController::OpenMusicRootPicker() {
+    if (host_ && host_->IsOfflineMode()) {
+        return OpenSdDirectoryPicker();
+    }
     std::vector<std::string> items = {
         "Online Music",
         "SD Card Music",
@@ -582,7 +565,7 @@ bool GlobyMenuController::OpenAlarmDetailPicker(int entry_index) {
 }
 
 bool GlobyMenuController::OpenSettingActionPicker() {
-    std::vector<std::string> items = {"AI Agent", "Wi-Fi", "Sound & Screen", "System", "Back"};
+    std::vector<std::string> items = {"AI Agent", "Wi-Fi", "Appearance", "System", "Back"};
     return OpenMenuPicker(MenuPickerContext::SettingAction, "Settings", items, 0);
 }
 
@@ -596,7 +579,7 @@ bool GlobyMenuController::OpenSoundScreenPicker() {
         "LCD Setting",
         "Back",
     };
-    return OpenMenuPicker(MenuPickerContext::SoundScreenAction, "Sound & Screen", items, 0);
+    return OpenMenuPicker(MenuPickerContext::SoundScreenAction, "Appearance", items, 0);
 }
 
 namespace {
@@ -628,13 +611,13 @@ bool GlobyMenuController::OpenSystemPicker() {
 bool GlobyMenuController::OpenVolumeAdjustPicker() {
     int vol = host_ ? host_->GetVolume() : 70;
     std::vector<std::string> items = {"Volume: " + std::to_string(vol) + "%", "Done"};
-    return OpenMenuPicker(MenuPickerContext::VolumeAdjust, "Volume (Vol+/Vol-)", items, 0);
+    return OpenMenuPicker(MenuPickerContext::VolumeAdjust, "Volume", items, 0);
 }
 
 bool GlobyMenuController::OpenBrightnessAdjustPicker() {
     int br = host_ ? host_->GetBrightness() : 80;
     std::vector<std::string> items = {"Brightness: " + std::to_string(br) + "%", "Done"};
-    return OpenMenuPicker(MenuPickerContext::BrightnessAdjust, "Brightness (Vol+/Vol-)", items, 0);
+    return OpenMenuPicker(MenuPickerContext::BrightnessAdjust, "Brightness", items, 0);
 }
 
 bool GlobyMenuController::OpenOtaSettingPicker() {
@@ -811,8 +794,13 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
 
         case MenuPickerContext::SdDirectory:
             if (item == -1) {
-                ok = OpenMusicRootPicker();
-                keep_open = ok;
+                if (host_ && host_->IsOfflineMode()) {
+                    keep_main_menu_open_ = true;
+                    ok = true;
+                } else {
+                    ok = OpenMusicRootPicker();
+                    keep_open = ok;
+                }
             } else if (item >= 0 && item < static_cast<int>(sd_picker_dirs_.size())) {
                 ok = OpenSdTrackPicker(sd_picker_dirs_[item]);
                 keep_open = ok;
@@ -1026,6 +1014,12 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
             if (picker_index_ < 0 || picker_index_ >= static_cast<int>(picker_items_.size())) break;
             const std::string sel = picker_items_[picker_index_];
             if (sel == "AI Agent") {
+                if (host_ && host_->IsOfflineMode()) {
+                    host_->ShowNotification("Requires Wi-Fi");
+                    keep_open = true;
+                    ok = true;
+                    break;
+                }
                 auto& qr = qrcode::QRCodeDisplay::GetInstance();
                 if (qr.IsDisplayed()) {
                     qr.Clear();
@@ -1042,7 +1036,7 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
             } else if (sel == "Wi-Fi") {
                 ok = OpenWifiPicker();
                 keep_open = ok;
-            } else if (sel == "Sound & Screen") {
+            } else if (sel == "Appearance") {
                 ok = OpenSoundScreenPicker();
                 keep_open = ok;
             } else if (sel == "System") {
@@ -1265,6 +1259,11 @@ bool GlobyMenuController::ActivateMainMenuSelection() {
     }
 
     auto item = idle_screen_->GetMainMenuItem();
+    if (host_ && host_->IsOfflineMode() &&
+        (item == IdleScreen::MainMenuItem::AiTalk || item == IdleScreen::MainMenuItem::Radio)) {
+        host_->ShowNotification("Requires Wi-Fi");
+        return false;
+    }
     switch (item) {
         case IdleScreen::MainMenuItem::AiTalk:
             return OpenAiTalkPicker();

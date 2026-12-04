@@ -199,17 +199,6 @@ void Es8311AudioCodec::SetOutputVolume(int volume) {
 
 void Es8311AudioCodec::EnableInput(bool enable) {
     std::lock_guard<std::mutex> lock(data_if_mutex_);
-    if (pa_pin_ != GPIO_NUM_NC) {
-        gpio_config_t pa_conf = {};
-        pa_conf.pin_bit_mask = (1ULL << pa_pin_);
-        pa_conf.mode = GPIO_MODE_OUTPUT;
-        pa_conf.pull_up_en = GPIO_PULLUP_DISABLE;
-        pa_conf.pull_down_en = GPIO_PULLDOWN_DISABLE;
-        pa_conf.intr_type = GPIO_INTR_DISABLE;
-        gpio_config(&pa_conf);
-        gpio_set_level(pa_pin_, pa_inverted_ ? 1 : 0);
-    }
-
     if (codec_if_ == nullptr) {
         return;
     }
@@ -222,21 +211,11 @@ void Es8311AudioCodec::EnableInput(bool enable) {
 
 void Es8311AudioCodec::EnableOutput(bool enable) {
     std::lock_guard<std::mutex> lock(data_if_mutex_);
-    if (pa_pin_ != GPIO_NUM_NC) {
-        gpio_config_t pa_conf = {};
-        pa_conf.pin_bit_mask = (1ULL << pa_pin_);
-        pa_conf.mode = GPIO_MODE_OUTPUT;
-        pa_conf.pull_up_en = GPIO_PULLUP_DISABLE;
-        pa_conf.pull_down_en = GPIO_PULLDOWN_DISABLE;
-        pa_conf.intr_type = GPIO_INTR_DISABLE;
-        gpio_config(&pa_conf);
-        gpio_set_level(pa_pin_, pa_inverted_ ? 1 : 0);
-    }
-
     if (codec_if_ == nullptr) {
         return;
     }
     if (enable == output_enabled_) {
+        SetPaEnabled(enable);
         return;
     }
     AudioCodec::EnableOutput(enable);

@@ -165,6 +165,7 @@ private:
     std::atomic<int64_t> wifi_press_down_us_{0};
     std::atomic<int64_t> cmd_press_down_us_{0};
     std::atomic<bool> wifi_is_down_{false};
+    std::atomic<bool> startup_prompt_active_{true};
     std::atomic<bool> cmd_is_down_{false};
 
     // 音量映射函数：将内部音量(0-80)映射为显示音量(0-100%)
@@ -448,13 +449,14 @@ private:
         }, 3);
 
         wifi_button.OnPressDown([this]() {
+            if (startup_prompt_active_.load()) return;
             wifi_press_down_us_.store(esp_timer_get_time());
             wifi_long_pressed_.store(false);
             wifi_is_down_.store(true);
         });
         wifi_button.OnPressUp([this]() {
-            wifi_is_down_.store(false);
             StopContinuousVolumeAdjust();
+            if (!wifi_is_down_.exchange(false) || startup_prompt_active_.load()) return;
             if (wifi_long_pressed_.exchange(false)) return;
             auto& app = Application::GetInstance();
             app.Schedule([this]() {
@@ -470,6 +472,7 @@ private:
             });
         });
         wifi_button.OnLongPress([this]() {
+            if (startup_prompt_active_.load() || !wifi_is_down_.load()) return;
             wifi_long_pressed_.store(true);
             auto& app = Application::GetInstance();
             app.Schedule([this]() {
@@ -484,13 +487,14 @@ private:
         });
 
         cmd_button.OnPressDown([this]() {
+            if (startup_prompt_active_.load()) return;
             cmd_press_down_us_.store(esp_timer_get_time());
             cmd_long_pressed_.store(false);
             cmd_is_down_.store(true);
         });
         cmd_button.OnPressUp([this]() {
-            cmd_is_down_.store(false);
             StopContinuousVolumeAdjust();
+            if (!cmd_is_down_.exchange(false) || startup_prompt_active_.load()) return;
             if (cmd_long_pressed_.exchange(false)) return;
             auto& app = Application::GetInstance();
             app.Schedule([this]() {
@@ -506,6 +510,7 @@ private:
             });
         });
         cmd_button.OnLongPress([this]() {
+            if (startup_prompt_active_.load() || !cmd_is_down_.load()) return;
             cmd_long_pressed_.store(true);
             auto& app = Application::GetInstance();
             app.Schedule([this]() {
@@ -777,6 +782,12 @@ public:
     }
 
     virtual StartupAction PromptStartupAction() override {
+        startup_prompt_active_.store(true);
+        struct StartupPromptGuard {
+            std::atomic<bool>& flag;
+            ~StartupPromptGuard() { flag.store(false); }
+        } startup_guard{startup_prompt_active_};
+
         auto display = GetDisplay();
         if (display) {
             display->SetStatus("Booting...");
