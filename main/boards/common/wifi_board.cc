@@ -5,6 +5,7 @@
 #include "system_info.h"
 #include "settings.h"
 #include "qrcode_display.h"
+#include "globy_host_if.h"
 #include "assets/lang_config.h"
 
 #include <freertos/FreeRTOS.h>
@@ -188,9 +189,9 @@ void WifiBoard::StartWifiConfigMode() {
     // Show config prompt and centered Wi-Fi Setup QR after a short delay
     Application::GetInstance().Schedule([&wifi_manager]() {
         std::string ssid = wifi_manager.GetApSsid();
-        std::string hint = Lang::Strings::CONNECT_TO_HOTSPOT;
+        std::string hint = globy::Tr(Lang::Strings::CONNECT_TO_HOTSPOT, "Wi-Fi phát: ");
         hint += ssid;
-        hint += Lang::Strings::ACCESS_VIA_BROWSER;
+        hint += globy::Tr(Lang::Strings::ACCESS_VIA_BROWSER, " Mở trình duyệt: ");
         hint += wifi_manager.GetApWebUrl();
 
         Application::GetInstance().Alert(Lang::Strings::WIFI_CONFIG_MODE, hint.c_str(), "gear", Lang::Sounds::OGG_WIFICONFIG);

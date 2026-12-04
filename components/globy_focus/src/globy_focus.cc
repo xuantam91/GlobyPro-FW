@@ -16,6 +16,11 @@
 LV_FONT_DECLARE(font_material_symbols_14_1);
 LV_FONT_DECLARE(font_material_symbols_20_4);
 
+extern "C" {
+extern const lv_font_t globy_font_vi_14;
+extern const lv_font_t globy_font_vi_20;
+}
+
 static const char* TAG = "GlobyFocus";
 
 namespace globy {
@@ -163,17 +168,17 @@ void GlobyFocus::OnTick() {
             if (!halfway_alert_fired_ && total_sec_ >= 120 && remaining_sec_ <= total_sec_ / 2) {
                 halfway_alert_fired_ = true;
                 host_->PlayBuiltinSound("popup");
-                host_->ShowNotification("Halfway there!");
+                host_->ShowNotification(globy::Tr("Halfway there!", "Đã qua nửa giờ!"));
             }
             if (!five_min_alert_fired_ && total_sec_ > 5 * 60 && remaining_sec_ <= 5 * 60) {
                 five_min_alert_fired_ = true;
                 host_->PlayBuiltinSound("popup");
-                host_->ShowNotification("5 minutes left!");
+                host_->ShowNotification(globy::Tr("5 minutes left!", "Còn 5 phút!"));
             }
             if (!one_min_alert_fired_ && total_sec_ > 60 && remaining_sec_ <= 60) {
                 one_min_alert_fired_ = true;
                 host_->PlayBuiltinSound("alarm");
-                host_->ShowNotification("1 minute left!");
+                host_->ShowNotification(globy::Tr("1 minute left!", "Còn 1 phút!"));
             }
         }
         if (overlay_visible_) {
@@ -206,8 +211,9 @@ void GlobyFocus::HandleCompleted() {
         host_->StopAllExternalMedia();
         host_->PlayBuiltinSound("success");
         const char* notif = (mode_ == FocusMode::Study)
-            ? "Great job! Study complete!"
-            : (mode_ == FocusMode::Play ? "Play time done!" : "Break complete!");
+            ? globy::Tr("Great job! Study complete!", "Giỏi quá! Đã học xong!")
+            : (mode_ == FocusMode::Play ? globy::Tr("Play time done!", "Hết giờ chơi rồi!")
+                                        : globy::Tr("Break complete!", "Hết giờ nghỉ rồi!"));
         host_->ShowNotification(notif);
     }
     if (overlay_visible_) {
@@ -351,7 +357,7 @@ bool GlobyFocus::SaveCurrentAlarm() {
     if (host_) {
         host_->PlayBuiltinSound("success");
         char nbuf[36];
-        snprintf(nbuf, sizeof(nbuf), "Alarm %02d:%02d", alarm_edit_hour_, alarm_edit_min_);
+        snprintf(nbuf, sizeof(nbuf), globy::Tr("Alarm %02d:%02d", "Báo thức %02d:%02d"), alarm_edit_hour_, alarm_edit_min_);
         host_->ShowNotification(nbuf);
     }
     return true;
@@ -365,7 +371,7 @@ bool GlobyFocus::DeleteCurrentAlarm() {
     bool ok = alarm_timer_->DeleteAlarmByIndex(existing);
     if (ok && host_) {
         host_->PlayBuiltinSound("popup");
-        host_->ShowNotification("Alarm Deleted");
+        host_->ShowNotification(globy::Tr("Alarm Deleted", "Đã xóa báo thức"));
     }
     return ok;
 }
@@ -524,7 +530,7 @@ bool GlobyFocus::CyclePreset(int delta) {
         if (host_) {
             int vol = std::clamp(host_->GetVolume() + (delta > 0 ? 8 : -8), 0, 100);
             host_->SetVolume(vol);
-            host_->ShowNotification("Vol: " + std::to_string(vol) + "%");
+            host_->ShowNotification(std::string(globy::Tr("Vol: ", "Âm lượng: ")) + std::to_string(vol) + "%");
         }
         return true;
     }
@@ -748,10 +754,10 @@ void GlobyFocus::CreateUi() {
     mode_title_ = lv_label_create(overlay_);
     lv_obj_set_width(mode_title_, w - 32);
     lv_obj_set_style_text_align(mode_title_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_font(mode_title_, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_font(mode_title_, &globy_font_vi_20, 0);
     lv_obj_set_style_text_color(mode_title_, lv_color_hex(0xFFFFFF), 0);
     lv_obj_align(mode_title_, LV_ALIGN_TOP_MID, 0, 20);
-    lv_label_set_text(mode_title_, "Clock & Focus");
+    lv_label_set_text(mode_title_, globy::Tr("Clock & Focus", "Đồng hồ & Tập trung"));
 
     for (int i = 0; i < 3; ++i) {
         mode_dots_[i] = lv_obj_create(overlay_);
@@ -800,7 +806,7 @@ void GlobyFocus::CreateUi() {
         lv_obj_set_style_text_font(mode_card_icons_[i], &font_material_symbols_20_4, 0);
 
         mode_card_labels_[i] = lv_label_create(row);
-        lv_obj_set_style_text_font(mode_card_labels_[i], &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(mode_card_labels_[i], &globy_font_vi_14, 0);
         lv_obj_set_style_text_color(mode_card_labels_[i], lv_color_hex(0xFFFFFF), 0);
     }
 
@@ -838,11 +844,11 @@ void GlobyFocus::CreateUi() {
         lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
 
         alarm_row_names_[i] = lv_label_create(row);
-        lv_obj_set_style_text_font(alarm_row_names_[i], &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(alarm_row_names_[i], &globy_font_vi_14, 0);
         lv_obj_set_style_text_color(alarm_row_names_[i], lv_color_hex(0xFFFFFF), 0);
 
         alarm_row_times_[i] = lv_label_create(row);
-        lv_obj_set_style_text_font(alarm_row_times_[i], &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(alarm_row_times_[i], &globy_font_vi_14, 0);
         lv_obj_set_style_text_color(alarm_row_times_[i], lv_color_hex(kAlarmTheme.accent), 0);
     }
 
@@ -857,7 +863,7 @@ void GlobyFocus::CreateUi() {
     lv_obj_clear_flag(header_pill_, LV_OBJ_FLAG_SCROLLABLE);
 
     header_label_ = lv_label_create(header_pill_);
-    lv_obj_set_style_text_font(header_label_, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(header_label_, &globy_font_vi_14, 0);
     lv_obj_set_style_text_color(header_label_, lv_color_hex(0xFFFFFF), 0);
     lv_obj_center(header_label_);
 
@@ -878,12 +884,12 @@ void GlobyFocus::CreateUi() {
     lv_obj_set_style_text_color(dur_num_label_, lv_color_hex(0xFFFFFF), 0);
 
     dur_unit_label_ = lv_label_create(dur_box_);
-    lv_obj_set_style_text_font(dur_unit_label_, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_font(dur_unit_label_, &globy_font_vi_20, 0);
     lv_obj_set_style_text_color(dur_unit_label_, lv_color_hex(0x9BD9F8), 0);
     lv_label_set_text(dur_unit_label_, "<   min   >");
 
     dur_hint_label_ = lv_label_create(dur_box_);
-    lv_obj_set_style_text_font(dur_hint_label_, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(dur_hint_label_, &globy_font_vi_14, 0);
     lv_obj_set_style_text_color(dur_hint_label_, lv_color_hex(0x9BD9F8), 0);
     lv_label_set_text(dur_hint_label_, "Press PWR to start");
 
@@ -915,7 +921,7 @@ void GlobyFocus::CreateUi() {
     status_label_ = lv_label_create(overlay_);
     lv_obj_set_width(status_label_, ring_sz - 34);
     lv_obj_set_style_text_align(status_label_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_font(status_label_, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(status_label_, &globy_font_vi_14, 0);
     lv_obj_align_to(status_label_, arc_, LV_ALIGN_CENTER, 0, 42);
 
     // 5. Footer (Stars + sessions today / Play or Break duration)
@@ -947,7 +953,7 @@ void GlobyFocus::CreateUi() {
     }
 
     footer_label_ = lv_label_create(footer_box_);
-    lv_obj_set_style_text_font(footer_label_, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(footer_label_, &globy_font_vi_14, 0);
     lv_obj_set_style_text_color(footer_label_, lv_color_hex(0xFFFFFF), 0);
 
     // 6. Cancel Confirm View
@@ -965,16 +971,18 @@ void GlobyFocus::CreateUi() {
     lv_obj_clear_flag(cancel_box_, LV_OBJ_FLAG_SCROLLABLE);
 
     cancel_title_ = lv_label_create(cancel_box_);
-    lv_obj_set_style_text_font(cancel_title_, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_font(cancel_title_, &globy_font_vi_20, 0);
     lv_obj_set_style_text_color(cancel_title_, lv_color_hex(0xFFFFFF), 0);
-    lv_label_set_text(cancel_title_, "Exit Timer?");
+    lv_label_set_text(cancel_title_, globy::Tr("Exit Timer?", "Thoát hẹn giờ?"));
 
     cancel_sub_ = lv_label_create(cancel_box_);
     lv_obj_set_width(cancel_sub_, w - 56);
     lv_obj_set_style_text_align(cancel_sub_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_font(cancel_sub_, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(cancel_sub_, &globy_font_vi_14, 0);
     lv_obj_set_style_text_color(cancel_sub_, lv_color_hex(0x9BD9F8), 0);
-    lv_label_set_text(cancel_sub_, "Vol+: Run in background\nVol-: Reset & Exit\nPWR: Resume");
+    lv_label_set_text(cancel_sub_,
+                      globy::Tr("Vol+: Run in background\nVol-: Reset & Exit\nPWR: Resume",
+                                "Vol+: Chạy nền\nVol-: Đặt lại & Thoát\nPWR: Tiếp tục"));
 
     // 7. Completed Celebration View
     complete_box_ = lv_obj_create(overlay_);
@@ -992,12 +1000,12 @@ void GlobyFocus::CreateUi() {
     lv_image_set_src(complete_star_img_, &kSmilingStar);
 
     done_title_label_ = lv_label_create(complete_box_);
-    lv_obj_set_style_text_font(done_title_label_, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_font(done_title_label_, &globy_font_vi_20, 0);
     lv_obj_set_style_text_color(done_title_label_, lv_color_hex(kCompletedTheme.text_primary), 0);
-    lv_label_set_text(done_title_label_, "Great job!");
+    lv_label_set_text(done_title_label_, globy::Tr("Great job!", "Tuyệt vời!"));
 
     done_sub_label_ = lv_label_create(complete_box_);
-    lv_obj_set_style_text_font(done_sub_label_, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(done_sub_label_, &globy_font_vi_14, 0);
     lv_obj_set_style_text_color(done_sub_label_, lv_color_hex(kCompletedTheme.text_secondary), 0);
 
     done_pill_ = lv_obj_create(complete_box_);
@@ -1009,7 +1017,7 @@ void GlobyFocus::CreateUi() {
     lv_obj_clear_flag(done_pill_, LV_OBJ_FLAG_SCROLLABLE);
 
     done_pill_label_ = lv_label_create(done_pill_);
-    lv_obj_set_style_text_font(done_pill_label_, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(done_pill_label_, &globy_font_vi_14, 0);
     lv_obj_set_style_text_color(done_pill_label_, lv_color_hex(0x30291E), 0);
     lv_obj_center(done_pill_label_);
 
@@ -1128,7 +1136,10 @@ void GlobyFocus::UpdateUi() {
                 ? (is_back ? 0xCBD5E1 : (is_alarm ? kAlarmTheme.accent : GetFocusTheme(static_cast<FocusMode>(idx)).ring_progress))
                 : (is_back ? ui_pal.text_secondary : ui_pal.accent);
             const char* ic_txt = is_back ? MATERIAL_SYMBOLS_ARROW_BACK : (is_alarm ? MATERIAL_SYMBOLS_ALARM : ModeIcon(static_cast<FocusMode>(idx)));
-            const char* lbl_txt = is_back ? "Back" : (is_alarm ? "Daily Alarm" : GetFocusTheme(static_cast<FocusMode>(idx)).name);
+            const char* lbl_txt = is_back ? globy::Tr("Back", "Quay lại")
+                : (is_alarm ? globy::Tr("Daily Alarm", "Báo thức ngày")
+                            : globy::Tr(GetFocusTheme(static_cast<FocusMode>(idx)).name,
+                                        GetFocusTheme(static_cast<FocusMode>(idx)).name_vi));
             const bool sel = (idx == menu_cursor_);
             lv_obj_set_style_border_color(mode_cards_[i], lv_color_hex(sel ? c_sel_bd : c_idle_bd), 0);
             lv_obj_set_style_bg_color(mode_cards_[i], lv_color_hex(sel ? c_sel_bg : c_idle_bg), 0);
@@ -1138,7 +1149,7 @@ void GlobyFocus::UpdateUi() {
             lv_obj_set_width(mode_card_labels_[i], 132);
             lv_label_set_long_mode(mode_card_labels_[i], sel ? LV_LABEL_LONG_SCROLL_CIRCULAR : LV_LABEL_LONG_DOT);
             lv_obj_set_style_anim_duration(mode_card_labels_[i], sel ? 5000 : 0, 0);
-            if (sel && std::strlen(lbl_txt) < 24) {
+            if (sel && globy::Utf8CharLen(lbl_txt) < 24) {
                 std::string padded = std::string(lbl_txt) + "                    ";
                 lv_label_set_text(mode_card_labels_[i], padded.c_str());
             } else {
@@ -1150,7 +1161,7 @@ void GlobyFocus::UpdateUi() {
         lv_obj_clear_flag(header_pill_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_bg_color(header_pill_, lv_color_hex(ui_pal.is_dark ? kAlarmTheme.header_pill : ui_pal.card_sel_bg), 0);
         lv_obj_set_style_text_color(header_label_, lv_color_hex(ui_pal.is_dark ? 0xFFFFFF : ui_pal.text_primary), 0);
-        lv_label_set_text(header_label_, "Daily Alarm");
+        lv_label_set_text(header_label_, globy::Tr("Daily Alarm", "Báo thức ngày"));
         lv_obj_clear_flag(alarm_box_, LV_OBJ_FLAG_HIDDEN);
         const int total_alarm = kDailyAlarmPresetCount + 1;
         const int active_dot = (alarm_cursor_ == 0) ? 0 : ((alarm_cursor_ == total_alarm - 1) ? 2 : 1);
@@ -1172,7 +1183,7 @@ void GlobyFocus::UpdateUi() {
                 lv_obj_set_style_bg_color(alarm_rows_[i],
                     lv_color_hex(ui_pal.is_dark ? (sel ? 0x334155 : 0x1E293B) : (sel ? ui_pal.back_sel_bg : ui_pal.back_bg)), 0);
                 lv_obj_set_style_text_color(alarm_row_names_[i], lv_color_hex(ui_pal.is_dark ? 0xFFFFFF : ui_pal.text_primary), 0);
-                lv_label_set_text(alarm_row_names_[i], "Back");
+                lv_label_set_text(alarm_row_names_[i], globy::Tr("Back", "Quay lại"));
                 lv_label_set_text(alarm_row_times_[i], "<");
                 lv_obj_set_style_text_color(alarm_row_times_[i], lv_color_hex(ui_pal.is_dark ? 0xCBD5E1 : ui_pal.text_secondary), 0);
             } else {
@@ -1182,7 +1193,7 @@ void GlobyFocus::UpdateUi() {
                 lv_obj_set_style_bg_color(alarm_rows_[i],
                     lv_color_hex(ui_pal.is_dark ? (sel ? kAlarmTheme.header_pill : kAlarmTheme.secondary_bg) : (sel ? ui_pal.card_sel_bg : ui_pal.card_bg)), 0);
                 lv_obj_set_style_text_color(alarm_row_names_[i], lv_color_hex(ui_pal.is_dark ? 0xFFFFFF : ui_pal.text_primary), 0);
-                lv_label_set_text(alarm_row_names_[i], p.label);
+                lv_label_set_text(alarm_row_names_[i], globy::Tr(p.label, p.label_vi));
 
                 int h = 0, m = 0;
                 bool active = (FindActiveAlarmForLabel(p.label, &h, &m) >= 0);
@@ -1192,7 +1203,7 @@ void GlobyFocus::UpdateUi() {
                     lv_label_set_text(alarm_row_times_[i], tbuf);
                     lv_obj_set_style_text_color(alarm_row_times_[i], lv_color_hex(ui_pal.is_dark ? kAlarmTheme.accent : ui_pal.accent), 0);
                 } else {
-                    lv_label_set_text(alarm_row_times_[i], "Off");
+                    lv_label_set_text(alarm_row_times_[i], globy::Tr("Off", "Tắt"));
                     lv_obj_set_style_text_color(alarm_row_times_[i], lv_color_hex(ui_pal.is_dark ? kAlarmTheme.text_secondary : ui_pal.text_secondary), 0);
                 }
             }
@@ -1202,34 +1213,34 @@ void GlobyFocus::UpdateUi() {
         lv_obj_set_style_bg_color(overlay_, lv_color_hex(kAlarmTheme.bg), 0);
         lv_obj_clear_flag(header_pill_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_bg_color(header_pill_, lv_color_hex(kAlarmTheme.header_pill), 0);
-        lv_label_set_text(header_label_, p.label);
+        lv_label_set_text(header_label_, globy::Tr(p.label, p.label_vi));
 
         char tbuf[16];
         snprintf(tbuf, sizeof(tbuf), "%02d:%02d", alarm_edit_hour_, alarm_edit_min_);
         lv_label_set_text(dur_num_label_, tbuf);
         lv_obj_set_style_text_color(dur_unit_label_, lv_color_hex(kAlarmTheme.accent), 0);
         lv_label_set_text(dur_unit_label_,
-            state_ == State::AlarmEditHour ? "<  Hour  >" : "<  Min  >");
+            state_ == State::AlarmEditHour ? globy::Tr("<  Hour  >", "<  Giờ  >") : globy::Tr("<  Min  >", "<  Phút  >"));
         lv_obj_set_style_text_color(dur_hint_label_, lv_color_hex(kAlarmTheme.text_secondary), 0);
         if (alarm_editing_timer_idx_ >= 0) {
             lv_label_set_text(dur_hint_label_,
-                state_ == State::AlarmEditHour ? "PWR:Next  Hold+:Del" : "PWR:Save  Hold+:Del");
+                state_ == State::AlarmEditHour ? globy::Tr("PWR:Next  Hold+:Del", "PWR:Tiếp  Giữ+:Xóa") : globy::Tr("PWR:Save  Hold+:Del", "PWR:Lưu  Giữ+:Xóa"));
         } else {
             lv_label_set_text(dur_hint_label_,
-                state_ == State::AlarmEditHour ? "PWR: Next" : "PWR: Save");
+                state_ == State::AlarmEditHour ? globy::Tr("PWR: Next", "PWR: Tiếp") : globy::Tr("PWR: Save", "PWR: Lưu"));
         }
         lv_obj_clear_flag(dur_box_, LV_OBJ_FLAG_HIDDEN);
     } else if (state_ == State::DurationSelect) {
         lv_obj_set_style_bg_color(overlay_, lv_color_hex(theme.bg), 0);
         lv_obj_clear_flag(header_pill_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_bg_color(header_pill_, lv_color_hex(theme.header_pill), 0);
-        lv_label_set_text(header_label_, theme.name);
+        lv_label_set_text(header_label_, globy::Tr(theme.name, theme.name_vi));
 
         char num_buf[8];
         snprintf(num_buf, sizeof(num_buf), "%d", theme.durations[duration_idx_]);
         lv_label_set_text(dur_num_label_, num_buf);
-        lv_label_set_text(dur_unit_label_, "<   min   >");
-        lv_label_set_text(dur_hint_label_, "Press PWR to start");
+        lv_label_set_text(dur_unit_label_, globy::Tr("<   min   >", "<  phút  >"));
+        lv_label_set_text(dur_hint_label_, globy::Tr("Press PWR to start", "Nhấn PWR để bắt đầu"));
         lv_obj_set_style_text_color(dur_unit_label_, lv_color_hex(theme.text_secondary), 0);
         lv_obj_set_style_text_color(dur_hint_label_, lv_color_hex(theme.text_secondary), 0);
         lv_obj_clear_flag(dur_box_, LV_OBJ_FLAG_HIDDEN);
@@ -1237,16 +1248,16 @@ void GlobyFocus::UpdateUi() {
         lv_obj_set_style_bg_color(overlay_, lv_color_hex(kCompletedTheme.bg), 0);
         lv_obj_clear_flag(header_pill_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_bg_color(header_pill_, lv_color_hex(kCompletedTheme.secondary_bg), 0);
-        lv_label_set_text(header_label_, "Well Done!");
+        lv_label_set_text(header_label_, globy::Tr("Well Done!", "Hoàn thành!"));
 
         const int mins = std::max(1, total_sec_ / 60);
         char sub_buf[32];
-        snprintf(sub_buf, sizeof(sub_buf), "%d min completed", mins);
+        snprintf(sub_buf, sizeof(sub_buf), globy::Tr("%d min completed", "Đã xong %d phút"), mins);
         lv_label_set_text(done_sub_label_, sub_buf);
 
         const char* pill_txt = (mode_ == FocusMode::Study)
-            ? "+1 Gold Star"
-            : (mode_ == FocusMode::Play ? "Ready to study!" : "Back to study!");
+            ? globy::Tr("+1 Gold Star", "+1 Sao vàng")
+            : (mode_ == FocusMode::Play ? globy::Tr("Ready to study!", "Sẵn sàng học!") : globy::Tr("Back to study!", "Quay lại học!"));
         lv_label_set_text(done_pill_label_, pill_txt);
         lv_obj_clear_flag(complete_box_, LV_OBJ_FLAG_HIDDEN);
     } else {
@@ -1254,7 +1265,7 @@ void GlobyFocus::UpdateUi() {
         lv_obj_set_style_bg_color(overlay_, lv_color_hex(theme.bg), 0);
         lv_obj_clear_flag(header_pill_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_bg_color(header_pill_, lv_color_hex(theme.header_pill), 0);
-        lv_label_set_text(header_label_, theme.name);
+        lv_label_set_text(header_label_, globy::Tr(theme.name, theme.name_vi));
 
         lv_obj_clear_flag(arc_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(mascot_img_, LV_OBJ_FLAG_HIDDEN);
@@ -1287,9 +1298,9 @@ void GlobyFocus::UpdateUi() {
             lv_color_hex(state_ == State::Paused ? 0xFFD36C : theme.ring_progress),
             LV_PART_INDICATOR);
 
-        const char* status_txt = "Ready?";
-        if (state_ == State::Running) status_txt = theme.running_text;
-        else if (state_ == State::Paused) status_txt = "Paused";
+        const char* status_txt = globy::Tr("Ready?", "Sẵn sàng?");
+        if (state_ == State::Running) status_txt = globy::Tr(theme.running_text, theme.running_text_vi);
+        else if (state_ == State::Paused) status_txt = globy::Tr("Paused", "Tạm dừng");
         lv_label_set_text(status_label_, status_txt);
         lv_obj_set_style_text_color(status_label_,
             lv_color_hex(state_ == State::Paused ? 0xFFD36C : theme.text_secondary), 0);
@@ -1302,14 +1313,14 @@ void GlobyFocus::UpdateUi() {
                     lv_color_hex(earned ? theme.star_color : theme.ring_track), 0);
             }
             char fbuf[32];
-            snprintf(fbuf, sizeof(fbuf), "%d/%d sessions today", sessions_today_, kDailyStudyGoal);
+            snprintf(fbuf, sizeof(fbuf), globy::Tr("%d/%d sessions today", "Hôm nay: %d/%d phiên"), sessions_today_, kDailyStudyGoal);
             lv_label_set_text(footer_label_, fbuf);
         } else {
             lv_obj_add_flag(footer_stars_row_, LV_OBJ_FLAG_HIDDEN);
             int sel_min = std::max(1, total_sec_ / 60);
             char fbuf[32];
             snprintf(fbuf, sizeof(fbuf),
-                     mode_ == FocusMode::Play ? "%d min session" : "%d min break",
+                     mode_ == FocusMode::Play ? globy::Tr("%d min session", "%d phút chơi") : globy::Tr("%d min break", "%d phút nghỉ"),
                      sel_min);
             lv_label_set_text(footer_label_, fbuf);
         }

@@ -7,6 +7,7 @@
 #include "i2c_device.h"
 #include "settings.h"
 #include "globy_bridge.h"
+#include "globy_host_if.h"
 #include <esp_timer.h>
 #ifdef CONFIG_SD_CARD_MMC_INTERFACE
 #include "sdmmc.h"
@@ -183,13 +184,13 @@ private:
         const int display_volume = MapVolumeForDisplay(current_volume);
         char notification[24];
         if (current_volume <= 0) {
-            std::snprintf(notification, sizeof(notification), "Vol 0%%");
+            std::snprintf(notification, sizeof(notification), "%s", globy::Tr("Vol 0%", "Âm lượng 0%"));
         } else if (current_volume > previous_volume) {
-            std::snprintf(notification, sizeof(notification), "Vol +%d%%", display_volume);
+            std::snprintf(notification, sizeof(notification), globy::Tr("Vol +%d%%", "Âm lượng +%d%%"), display_volume);
         } else if (current_volume < previous_volume) {
-            std::snprintf(notification, sizeof(notification), "Vol -%d%%", display_volume);
+            std::snprintf(notification, sizeof(notification), globy::Tr("Vol -%d%%", "Âm lượng -%d%%"), display_volume);
         } else {
-            std::snprintf(notification, sizeof(notification), "Vol %d%%", display_volume);
+            std::snprintf(notification, sizeof(notification), globy::Tr("Vol %d%%", "Âm lượng %d%%"), display_volume);
         }
         GetDisplay()->ShowNotification(notification);
     }
@@ -790,8 +791,8 @@ public:
 
         auto display = GetDisplay();
         if (display) {
-            display->SetStatus("Booting...");
-            display->SetChatMessage("system", "Vol-: Wi-Fi Setup | Vol+: Offline");
+            display->SetStatus(globy::Tr("Booting...", "Đang khởi động..."));
+            display->SetChatMessage("system", globy::Tr("Vol-: Wi-Fi Setup | Vol+: Offline", "Vol-: Cài Wi-Fi | Vol+: Offline"));
         }
 
         // Wait up to 3.5 seconds for Vol+ (Offline) or Vol- (Wi-Fi Config)
@@ -828,8 +829,8 @@ public:
 
         // Vol+ pressed -> confirm Offline Mode
         if (display) {
-            display->SetStatus("Offline?");
-            display->SetChatMessage("system", "Offline Mode?\nVol+: Yes   Vol-: No");
+            display->SetStatus(globy::Tr("Offline?", "Chế độ Offline?"));
+            display->SetChatMessage("system", globy::Tr("Offline Mode?\nVol+: Yes   Vol-: No", "Vào Offline?\nVol+: Có   Vol-: Không"));
         }
         while (GpioManager::GetLevel(WIFI_BUTTON_GPIO) == 0) {
             vTaskDelay(pdMS_TO_TICKS(10));

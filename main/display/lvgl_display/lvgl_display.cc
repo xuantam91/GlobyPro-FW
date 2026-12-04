@@ -10,6 +10,7 @@
 #include "audio_codec.h"
 #include "board.h"
 #include "dynamic_glyph_cache.h"
+#include "globy_host_if.h"
 #include "jpg/image_to_jpeg.h"
 #include "lvgl_display.h"
 #include "lvgl_theme.h"
@@ -157,7 +158,7 @@ void LvglDisplay::SetStatus(const char* status) {
         }
         return;
     }
-    lv_label_set_text(status_label_, status);
+    lv_label_set_text(status_label_, globy::TrSys(status));
     lv_obj_remove_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(notification_label_, LV_OBJ_FLAG_HIDDEN);
 
@@ -183,7 +184,7 @@ void LvglDisplay::ShowNotification(const char* notification, int duration_ms) {
         }
         return;
     }
-    lv_label_set_text(notification_label_, notification);
+    lv_label_set_text(notification_label_, globy::TrSys(notification));
     lv_obj_remove_flag(notification_label_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(status_label_, LV_OBJ_FLAG_HIDDEN);
 

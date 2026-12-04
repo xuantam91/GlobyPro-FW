@@ -9,6 +9,7 @@
  */
 
 #include "qrcode_display.h"
+#include "globy_host_if.h"
 
 #include <lvgl.h>
 #include <esp_log.h>
@@ -29,6 +30,10 @@ LV_FONT_DECLARE(lv_font_montserrat_20);
 #if LV_FONT_MONTSERRAT_14
 LV_FONT_DECLARE(lv_font_montserrat_14);
 #endif
+extern "C" {
+extern const lv_font_t globy_font_vi_14;
+extern const lv_font_t globy_font_vi_20;
+}
 
 namespace qrcode {
 
@@ -234,19 +239,20 @@ void QRCodeDisplay::RenderColor(const uint8_t* qrcode,
     lv_canvas_finish_layer(canvas, &layer);
 
     // Unified header pill + accent title + clean 2-line footer
-    const char* pill_title = "Device QR";
+    const char* pill_title = globy::Tr("Device QR", "Mã QR thiết bị");
     uint32_t accent_hex = 0x38BDF8;
     std::string main_line;
     std::string sub_line;
     bool large_main = false;
 
     if (is_wifi_setup) {
-        pill_title = "Wi-Fi Setup";
+        pill_title = globy::Tr("Wi-Fi Setup", "Cài đặt Wi-Fi");
         accent_hex = 0x38BDF8;
         main_line = (text && text[0]) ? text : "";
-        sub_line = "1. Scan QR to join Wi-Fi\n2. Open 192.168.4.1";
+        sub_line = globy::Tr("1. Scan QR to join Wi-Fi\n2. Open 192.168.4.1",
+                              "1. Quét QR để vào Wi-Fi\n2. Mở 192.168.4.1");
     } else if (is_activation) {
-        pill_title = "Activate";
+        pill_title = globy::Tr("Activate", "Kích hoạt");
         accent_hex = 0xFBBF24;
         if (text && text[0]) {
             for (int i = 0; text[i]; i++) {
@@ -255,17 +261,18 @@ void QRCodeDisplay::RenderColor(const uint8_t* qrcode,
             if (main_line.length() > 6) main_line = main_line.substr(main_line.length() - 6);
         }
         if (main_line.empty()) main_line = "------";
-        sub_line = "1. Scan QR -> app.globy.tech\n2. Enter code above";
+        sub_line = globy::Tr("1. Scan QR -> app.globy.tech\n2. Enter code above",
+                              "1. Quét QR -> app.globy.tech\n2. Nhập mã ở trên");
         large_main = true;
     } else if (is_ai_agent) {
-        pill_title = "AI Agent";
+        pill_title = globy::Tr("AI Agent", "Trợ lý AI");
         accent_hex = 0xA78BFA;
-        main_line = "Scan to Setup AI";
-        sub_line = "Reboot speaker to apply";
+        main_line = globy::Tr("Scan to Setup AI", "Quét để cài AI");
+        sub_line = globy::Tr("Reboot speaker to apply", "Khởi động lại để áp dụng");
     } else if (is_learn_pair) {
         pill_title = "GLOBY Learn";
         accent_hex = 0x34D399;
-        main_line = "Scan to Link";
+        main_line = globy::Tr("Scan to Link", "Quét để liên kết");
         if (text && text[0]) {
             std::string all(text);
             auto split_pos = all.find('\n');
@@ -283,7 +290,7 @@ void QRCodeDisplay::RenderColor(const uint8_t* qrcode,
             sub_line = all.substr(split_pos + 1);
         } else {
             main_line = all;
-            sub_line = "Scan with phone camera";
+            sub_line = globy::Tr("Scan with phone camera", "Quét bằng điện thoại");
         }
     }
 
@@ -299,11 +306,7 @@ void QRCodeDisplay::RenderColor(const uint8_t* qrcode,
     lv_obj_clear_flag(pill, LV_OBJ_FLAG_SCROLLABLE);
 
     auto* pill_lbl = lv_label_create(pill);
-#if LV_FONT_MONTSERRAT_14
-    lv_obj_set_style_text_font(pill_lbl, &::lv_font_montserrat_14, 0);
-#else
-    lv_obj_set_style_text_font(pill_lbl, LV_FONT_DEFAULT, 0);
-#endif
+    lv_obj_set_style_text_font(pill_lbl, &globy_font_vi_14, 0);
     lv_obj_set_style_text_color(pill_lbl, lv_color_hex(0xFFFFFF), 0);
     lv_label_set_text(pill_lbl, pill_title);
     lv_obj_center(pill_lbl);
@@ -317,14 +320,10 @@ void QRCodeDisplay::RenderColor(const uint8_t* qrcode,
 #if LV_FONT_MONTSERRAT_28
             lv_obj_set_style_text_font(main_lbl, &::lv_font_montserrat_28, 0);
 #else
-            lv_obj_set_style_text_font(main_lbl, LV_FONT_DEFAULT, 0);
+            lv_obj_set_style_text_font(main_lbl, &globy_font_vi_20, 0);
 #endif
         } else {
-#if LV_FONT_MONTSERRAT_20
-            lv_obj_set_style_text_font(main_lbl, &::lv_font_montserrat_20, 0);
-#else
-            lv_obj_set_style_text_font(main_lbl, LV_FONT_DEFAULT, 0);
-#endif
+            lv_obj_set_style_text_font(main_lbl, &globy_font_vi_20, 0);
         }
         lv_obj_set_style_text_color(main_lbl, lv_color_hex(accent_hex), 0);
         lv_obj_set_style_text_align(main_lbl, LV_TEXT_ALIGN_CENTER, 0);
@@ -335,11 +334,7 @@ void QRCodeDisplay::RenderColor(const uint8_t* qrcode,
         auto* sub_lbl = lv_label_create(canvas);
         lv_obj_set_width(sub_lbl, canvas_w - 36);
         lv_obj_align(sub_lbl, LV_ALIGN_TOP_MID, 0, info_y + (large_main ? 34 : 26));
-#if LV_FONT_MONTSERRAT_14
-        lv_obj_set_style_text_font(sub_lbl, &::lv_font_montserrat_14, 0);
-#else
-        lv_obj_set_style_text_font(sub_lbl, LV_FONT_DEFAULT, 0);
-#endif
+        lv_obj_set_style_text_font(sub_lbl, &globy_font_vi_14, 0);
         lv_obj_set_style_text_color(sub_lbl, lv_color_hex(0x94A3B8), 0);
         lv_obj_set_style_text_align(sub_lbl, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_style_text_line_space(sub_lbl, 3, 0);

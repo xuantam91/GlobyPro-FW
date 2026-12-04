@@ -40,12 +40,22 @@ public:
         std::string level = "A1";
         int stars = 0;
         int completed_lessons = 0;
+        int level_completed = 0;
+        int level_total = 36;
         std::string lesson_id;
         std::string lesson_title = "Unit 1: Greetings";
         int week = 1;
         int session = 1;
         bool scheduled_today = true;
         std::string summary = "Ready to learn English with GLOBY!";
+    };
+
+    struct LessonItem {
+        std::string id;
+        std::string title;
+        int week = 1;
+        int session = 1;
+        bool completed = false;
     };
 
     struct SpeakingData {
@@ -85,6 +95,9 @@ public:
     // UI Overlay & Guided Practice
     bool OpenSection(Section section);
     std::string StepVocabulary(int delta);
+    std::string RepeatCurrent();
+    std::string StepLesson(int delta, bool start_immediately = false);
+    void ExitSession();
     bool StartGuidedPractice(Section mode);
     void OnDeviceStateChanged(int new_state);
     void OnAiSpeechText(const std::string& text);
@@ -140,15 +153,16 @@ private:
                             int* out_status = nullptr);
 
     void FetchTodaySync();
+    void FetchLessonsSync();
     void FetchVocabularySync();
     void FetchSpeakingSync();
     void FetchListeningSync();
     void FetchRewardsSync();
+    void FetchSelectedLessonContentAsync(bool start_after_fetch);
     void PollPairingTick();
     bool LaunchGuidedPracticePrompt(Section mode);
 
     static void PairPollTimerCb(void* arg);
-    static void PulseTimerCb(lv_timer_t* timer);
 
     IGlobyHost* host_ = nullptr;
     mutable std::mutex data_mutex_;
@@ -161,6 +175,12 @@ private:
     std::string last_error_;
 
     TodayData today_;
+    std::vector<LessonItem> lessons_;
+    int lesson_index_ = 0;
+    bool in_lesson_intro_ = false;
+    std::atomic<bool> student_spoke_{false};
+    std::atomic<bool> awaiting_score_{false};
+    std::string last_sent_prompt_;
     std::string vocab_lesson_id_;
     std::vector<VocabItem> vocab_list_;
     bool vocab_loaded_ = false;
@@ -169,7 +189,6 @@ private:
     std::string last_user_speech_;
     bool has_last_score_ = false;
     int last_score_ = 0;
-    bool pulse_on_ = false;
     SpeakingData speaking_;
     LessonSpeakingData lesson_speaking_;
     int speaking_slide_ = 0;
@@ -184,26 +203,30 @@ private:
     esp_timer_handle_t pair_poll_timer_ = nullptr;
     std::atomic<bool> pair_polling_{false};
 
-    // LVGL widgets
+    // LVGL widgets (Minimal LearningView)
     lv_obj_t* overlay_ = nullptr;
     lv_obj_t* header_label_ = nullptr;
     lv_obj_t* badge_label_ = nullptr;
-    lv_obj_t* card_ = nullptr;
-    lv_obj_t* icon_circle_ = nullptr;
-    lv_obj_t* hero_icon_label_ = nullptr;
-    lv_obj_t* scroll_box_ = nullptr;
+    lv_obj_t* progress_bar_ = nullptr;
+    lv_obj_t* intro_progress_label_ = nullptr;
+    lv_obj_t* content_box_ = nullptr;
+    lv_obj_t* intro_star_icon_ = nullptr;
+    lv_obj_t* profile_stars_row_ = nullptr;
+    lv_obj_t* profile_star_icon_ = nullptr;
+    lv_obj_t* profile_stars_label_ = nullptr;
     lv_obj_t* main_title_label_ = nullptr;
     lv_obj_t* ipa_label_ = nullptr;
     lv_obj_t* sub_label_ = nullptr;
-    lv_obj_t* body_label_ = nullptr;
-    lv_obj_t* stt_label_ = nullptr;
-    lv_obj_t* status_pill_ = nullptr;
-    lv_obj_t* status_pill_label_ = nullptr;
+    lv_obj_t* status_card_ = nullptr;
+    lv_obj_t* status_icon_label_ = nullptr;
+    lv_obj_t* status_title_label_ = nullptr;
+    lv_obj_t* status_sub_label_ = nullptr;
     lv_obj_t* hint_label_ = nullptr;
     lv_obj_t* link_qr_canvas_ = nullptr;
     void* link_qr_buf_ = nullptr;
     std::string link_qr_rendered_url_;
-    lv_timer_t* pulse_timer_ = nullptr;
+    int cached_theme_id_ = -1;
+    bool icon_anim_active_ = false;
 };
 
 } // namespace globy

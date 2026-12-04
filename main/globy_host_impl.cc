@@ -397,7 +397,7 @@ public:
         Schedule([this]() {
             StopAllExternalMedia();
             PlayBuiltinSound("alarm");
-            Alert("Alarm", "Time's up!", "alarm");
+            Alert(globy::Tr("Alarm", "Báo thức"), globy::Tr("Time's up!", "Hết giờ rồi!"), "alarm");
         });
     }
 

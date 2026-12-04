@@ -57,6 +57,7 @@ private:
         DeviceInfo,
         LcdSettingAction,
         ThemeSettingAction,
+        LanguageSettingAction,
         WifiAction,
         WifiAddConfirm,
         WifiResetConfirm,
@@ -100,6 +101,7 @@ private:
     bool OpenDeviceInfoPicker();
     bool OpenLcdSettingPicker();
     bool OpenThemeSettingPicker();
+    bool OpenLanguageSettingPicker();
     bool OpenWifiPicker();
     bool OpenWifiAddConfirmPicker();
     bool OpenWifiResetConfirmPicker();

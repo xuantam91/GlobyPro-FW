@@ -695,7 +695,7 @@ bool Esp32Radio::NextStation()
             return false;
         }
         if (host_) {
-            host_->ShowNotification("Skip");
+            host_->ShowNotification(globy::Tr("Skip", "Bỏ qua"));
         }
     }
     EndStationSwitch();
@@ -738,7 +738,7 @@ bool Esp32Radio::PrevStation()
             return false;
         }
         if (host_) {
-            host_->ShowNotification("Skip");
+            host_->ShowNotification(globy::Tr("Skip", "Bỏ qua"));
         }
     }
     EndStationSwitch();
@@ -778,7 +778,7 @@ bool Esp32Radio::PlayUrl(const std::string& radio_url, const std::string& statio
             last_playurl_busy_ = true;
             ESP_LOGE(TAG, "PlayUrl aborted: previous stream is still stopping");
             if (host_) {
-                host_->ShowNotification("Busy...");
+                host_->ShowNotification(globy::Tr("Busy...", "Đang bận..."));
             }
             return false;
         }
@@ -800,7 +800,7 @@ bool Esp32Radio::PlayUrl(const std::string& radio_url, const std::string& statio
         if (!DownloadText(radio_url, playlist_body)) {
             ESP_LOGE(TAG, "HLS preflight failed: cannot fetch playlist: %s", radio_url.c_str());
             if (host_) {
-                host_->ShowNotification("Stream error");
+                host_->ShowNotification(globy::Tr("Stream error", "Lỗi phát sóng"));
             }
             return false;
         }
@@ -809,7 +809,7 @@ bool Esp32Radio::PlayUrl(const std::string& radio_url, const std::string& statio
         if (target.empty()) {
             ESP_LOGE(TAG, "HLS preflight failed: no playable segment/variant: %s", radio_url.c_str());
             if (host_) {
-                host_->ShowNotification("Stream error");
+                host_->ShowNotification(globy::Tr("Stream error", "Lỗi phát sóng"));
             }
             return false;
         }
@@ -980,11 +980,11 @@ void Esp32Radio::ReconnectTaskEntry(void* param)
 
     ESP_LOGE(TAG, "Radio auto-reconnect failed: %s", ctx->name.c_str());
     if (self->host_) {
-        self->host_->ShowNotification("Error");
+        self->host_->ShowNotification(globy::Tr("Error", "Lỗi"));
     }
     if (self->NextStation()) {
         if (self->host_) {
-            self->host_->ShowNotification("Next");
+            self->host_->ShowNotification(globy::Tr("Next", "Kênh tiếp"));
         }
     }
     self->reconnect_pending_ = false;

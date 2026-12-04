@@ -5,6 +5,12 @@
 
 #include "music_visualizer.h"
 #include "default_album_cover.h"
+#include "globy_host_if.h"
+
+extern "C" {
+extern const lv_font_t globy_font_vi_14;
+extern const lv_font_t globy_font_vi_20;
+}
 
 #include <esp_heap_caps.h>
 #include <esp_http_client.h>
@@ -263,7 +269,7 @@ void MusicVisualizer::BuildMusicUI(const MusicInfo& info) {
     std::string title_str = info.title;
     if (title_str.empty()) {
         switch (info.source) {
-            case SourceType::SD_CARD: title_str = "SD Card Music"; break;
+            case SourceType::SD_CARD: title_str = globy::Tr("SD Card Music", "Nhạc thẻ nhớ"); break;
             case SourceType::RADIO:   title_str = "Globy Radio";   break;
             default:                  title_str = "Globy Music";   break;
         }
@@ -275,7 +281,7 @@ void MusicVisualizer::BuildMusicUI(const MusicInfo& info) {
         snprintf(buf, sizeof(buf), "%d kbps", info.bitrate_kbps);
         artist_str = buf;
     }
-    if (artist_str.empty()) artist_str = "Globy Streaming";
+    if (artist_str.empty()) artist_str = globy::Tr("Globy Streaming", "Đang phát trực tuyến");
 
     const int title_y = sb_h + std::max(54, (ui_h - sb_h) * 28 / 100);  // ~92-104px on 320px screen
     const int label_w = w - pad_x * 2;
@@ -283,7 +289,7 @@ void MusicVisualizer::BuildMusicUI(const MusicInfo& info) {
     music_title_label_ = lv_label_create(music_root_);
     lv_obj_set_pos(music_title_label_, pad_x, title_y);
     lv_obj_set_width(music_title_label_, label_w);
-    lv_obj_set_style_text_font(music_title_label_, text_font, 0);
+    lv_obj_set_style_text_font(music_title_label_, &globy_font_vi_20, 0);
     lv_obj_set_style_text_color(music_title_label_, lv_color_hex(kColWhite), 0);
     lv_obj_set_style_text_align(music_title_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(music_title_label_, LV_LABEL_LONG_SCROLL_CIRCULAR);
@@ -293,7 +299,7 @@ void MusicVisualizer::BuildMusicUI(const MusicInfo& info) {
     music_subinfo_label_ = lv_label_create(music_root_);
     lv_obj_set_pos(music_subinfo_label_, pad_x, title_y + 28);
     lv_obj_set_width(music_subinfo_label_, label_w);
-    lv_obj_set_style_text_font(music_subinfo_label_, text_font, 0);
+    lv_obj_set_style_text_font(music_subinfo_label_, &globy_font_vi_14, 0);
     lv_obj_set_style_text_color(music_subinfo_label_, lv_color_hex(kColSub), 0);
     lv_obj_set_style_text_align(music_subinfo_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(music_subinfo_label_, LV_LABEL_LONG_SCROLL_CIRCULAR);
@@ -332,19 +338,19 @@ void MusicVisualizer::BuildMusicUI(const MusicInfo& info) {
 
     const int time_y = bar_y + 10;
     music_time_left_ = lv_label_create(music_root_);
-    lv_obj_set_style_text_font(music_time_left_, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(music_time_left_, &globy_font_vi_14, 0);
     lv_obj_set_style_text_color(music_time_left_, lv_color_hex(kColSub), 0);
     lv_obj_set_pos(music_time_left_, pad_x, time_y);
 
     music_time_remain_ = lv_label_create(music_root_);
-    lv_obj_set_style_text_font(music_time_remain_, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_font(music_time_remain_, &globy_font_vi_14, 0);
     lv_obj_set_style_text_color(music_time_remain_, lv_color_hex(kColSub), 0);
     lv_obj_set_width(music_time_remain_, 76);
     lv_obj_set_style_text_align(music_time_remain_, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_pos(music_time_remain_, w - pad_x - 76, time_y);
 
     if (info.is_buffering) {
-        lv_label_set_text(music_time_left_, "Buffering...");
+        lv_label_set_text(music_time_left_, globy::Tr("Buffering...", "Đang tải..."));
         lv_label_set_text(music_time_remain_, "");
     } else if (show_progress_) {
         int64_t rem = std::max<int64_t>(0, info.duration_ms - info.position_ms);
@@ -352,7 +358,7 @@ void MusicVisualizer::BuildMusicUI(const MusicInfo& info) {
         lv_label_set_text(music_time_remain_, ("-" + MsToTimeString(rem)).c_str());
     } else {
         lv_label_set_text(music_time_left_, MsToTimeString(info.position_ms).c_str());
-        lv_label_set_text(music_time_remain_, info.source == SourceType::RADIO ? "LIVE" : "--:--");
+        lv_label_set_text(music_time_remain_, info.source == SourceType::RADIO ? globy::Tr("LIVE", "TRỰC TIẾP") : "--:--");
         if (info.source == SourceType::RADIO) {
             lv_obj_set_style_text_color(music_time_remain_, lv_color_hex(kColLiveRed), 0);
         }
@@ -515,7 +521,7 @@ void MusicVisualizer::UpdateMusicUI() {
 
         if (music_time_left_ && lv_obj_is_valid(music_time_left_) && music_time_remain_ && lv_obj_is_valid(music_time_remain_)) {
             if (info.is_buffering) {
-                lv_label_set_text(music_time_left_, "Buffering...");
+                lv_label_set_text(music_time_left_, globy::Tr("Buffering...", "Đang tải..."));
                 lv_label_set_text(music_time_remain_, "");
             } else if (show_progress_) {
                 int64_t rem = std::max<int64_t>(0, info.duration_ms - info.position_ms);
@@ -523,7 +529,7 @@ void MusicVisualizer::UpdateMusicUI() {
                 lv_label_set_text(music_time_remain_, ("-" + MsToTimeString(rem)).c_str());
             } else {
                 lv_label_set_text(music_time_left_, MsToTimeString(info.position_ms).c_str());
-                lv_label_set_text(music_time_remain_, info.source == SourceType::RADIO ? "LIVE" : "--:--");
+                lv_label_set_text(music_time_remain_, info.source == SourceType::RADIO ? globy::Tr("LIVE", "TRỰC TIẾP") : "--:--");
             }
         }
     }

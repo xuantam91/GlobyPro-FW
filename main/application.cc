@@ -6,6 +6,7 @@
 #include "cjson_utils.h"
 #include "display.h"
 #include "globy_bridge.h"
+#include "globy_host_if.h"
 #include "globy_host_impl.h"
 #include "qrcode_display.h"
 #include "mcp_server.h"
@@ -67,6 +68,10 @@ Application::~Application() {
 bool Application::SetDeviceState(DeviceState state) { return state_machine_.TransitionTo(state); }
 
 void Application::Initialize() {
+    {
+        Settings lang_settings("idle_screen", false);
+        globy::SetVietnamese(lang_settings.GetInt("lang", 0) == 1);
+    }
     auto& board = Board::GetInstance();
     SetDeviceState(kDeviceStateStarting);
 
@@ -134,7 +139,7 @@ void Application::Initialize() {
     auto startup_action = board.PromptStartupAction();
     if (startup_action == StartupAction::kOffline) {
         offline_mode_ = true;
-        display->SetStatus("Offline Mode");
+        display->SetStatus(globy::Tr("Offline Mode", "Chế độ Offline"));
         display->SetChatMessage("system", "");
         display->UpdateStatusBar(true);
         SetDeviceState(kDeviceStateIdle);
@@ -158,7 +163,7 @@ void Application::Initialize() {
                     display->SetStatus(Lang::Strings::REGISTERING_NETWORK);
                 } else {
                     // WiFi or cellular with carrier info
-                    std::string msg = Lang::Strings::CONNECT_TO;
+                    std::string msg = globy::Tr(Lang::Strings::CONNECT_TO, "Kết nối tới ");
                     msg += data;
                     msg += "...";
                     display->ShowNotification(msg.c_str(), 30000);
@@ -166,7 +171,7 @@ void Application::Initialize() {
                 break;
             }
             case NetworkEvent::Connected: {
-                std::string msg = Lang::Strings::CONNECTED_TO;
+                std::string msg = globy::Tr(Lang::Strings::CONNECTED_TO, "Đã kết nối ");
                 msg += data;
                 display->ShowNotification(msg.c_str(), 30000);
                 xEventGroupSetBits(event_group_, MAIN_EVENT_NETWORK_CONNECTED);
@@ -395,7 +400,7 @@ void Application::HandleActivationDoneEvent() {
     }
     if (!has_error) {
         auto display = Board::GetInstance().GetDisplay();
-        std::string message = std::string(Lang::Strings::VERSION) + ota_->GetCurrentVersion();
+        std::string message = std::string(globy::Tr(Lang::Strings::VERSION, "Phiên bản ")) + ota_->GetCurrentVersion();
         display->ShowNotification(message.c_str());
         display->SetChatMessage("system", "");
     }
@@ -454,7 +459,7 @@ void Application::CheckAssetsVersion() {
         settings.EraseKey("download_url");
 
         char message[256];
-        snprintf(message, sizeof(message), Lang::Strings::FOUND_NEW_ASSETS, download_url.c_str());
+        snprintf(message, sizeof(message), globy::Tr(Lang::Strings::FOUND_NEW_ASSETS, "Có tài nguyên mới: %s"), download_url.c_str());
         Alert(Lang::Strings::LOADING_ASSETS, message, "cloud_download", Lang::Sounds::OGG_UPGRADE);
 
         // Wait for the audio service to be idle for 3 seconds
@@ -526,7 +531,7 @@ void Application::CheckNewVersion() {
 
             char buffer[320];
             int alert_message_length =
-                snprintf(buffer, sizeof(buffer), Lang::Strings::CHECK_NEW_VERSION_FAILED,
+                snprintf(buffer, sizeof(buffer), globy::Tr(Lang::Strings::CHECK_NEW_VERSION_FAILED, "Kiểm tra thất bại, thử lại sau %d giây: %s"),
                          retry_delay, error_message);
             if (alert_message_length < 0 ||
                 alert_message_length >= static_cast<int>(sizeof(buffer))) {
@@ -936,7 +941,7 @@ void Application::HandleToggleChatEvent() {
     if (!protocol_) {
         if (offline_mode_) {
             if (auto display = Board::GetInstance().GetDisplay()) {
-                display->ShowNotification("Offline Mode — Open Menu", 2500);
+                display->ShowNotification(globy::Tr("Offline Mode - Open Menu", "Chế độ Offline - Mở Menu"), 2500);
             }
             return;
         }
@@ -1002,7 +1007,7 @@ void Application::HandleStartListeningEvent() {
     if (!protocol_) {
         if (offline_mode_) {
             if (auto display = Board::GetInstance().GetDisplay()) {
-                display->ShowNotification("Offline Mode — Open Menu", 2500);
+                display->ShowNotification(globy::Tr("Offline Mode - Open Menu", "Chế độ Offline - Mở Menu"), 2500);
             }
             return;
         }
@@ -1246,7 +1251,7 @@ void Application::ShowStartupWakeWordHint() {
         ESP_LOGW(TAG, "Startup wake word hint skipped: no available wake words");
         return;
     }
-    std::string message = Lang::Strings::WAKE_WORD_HINT;
+    std::string message = globy::Tr(Lang::Strings::WAKE_WORD_HINT, "Gọi \"%s\" để đánh thức.");
     const auto placeholder = message.find("%s");
     if (placeholder == std::string::npos) {
         ESP_LOGE(TAG, "Startup wake word hint skipped: invalid message template");
@@ -1452,7 +1457,7 @@ bool Application::UpgradeFirmware(const std::string& url, const std::string& ver
     auto display = board.GetDisplay();
 
     std::string upgrade_url = url;
-    std::string version_info = version.empty() ? "(Manual upgrade)" : version;
+    std::string version_info = version.empty() ? globy::Tr("(Manual upgrade)", "(Cập nhật thủ công)") : version;
 
     if (GetDeviceState() == kDeviceStateNotifying) {
         StopNotification();
@@ -1466,7 +1471,7 @@ bool Application::UpgradeFirmware(const std::string& url, const std::string& ver
     ESP_LOGI(TAG, "Starting firmware upgrade from URL: %s", upgrade_url.c_str());
 
     const std::string cur_ver = ota_ ? ota_->GetCurrentVersion() : "";
-    display->ShowSystemUpdate(0, 0, cur_ver, version_info, "Preparing...");
+    display->ShowSystemUpdate(0, 0, cur_ver, version_info, globy::Tr("Preparing...", "Đang chuẩn bị..."));
     audio_service_.PlaySound(Lang::Sounds::OGG_UPGRADE);
     vTaskDelay(pdMS_TO_TICKS(3000));
 
@@ -1487,7 +1492,9 @@ bool Application::UpgradeFirmware(const std::string& url, const std::string& ver
         }
         last_pct = progress;
         const int stage = (progress >= 100) ? 1 : 0;
-        const std::string note = (progress >= 100) ? "Verifying firmware..." : "Downloading...";
+        const std::string note = (progress >= 100)
+            ? globy::Tr("Verifying firmware...", "Đang kiểm tra...")
+            : globy::Tr("Downloading...", "Đang tải...");
         Schedule([display, stage, progress, cur_ver, version_info, note]() {
             display->ShowSystemUpdate(stage, progress, cur_ver, version_info, note);
         });
@@ -1499,7 +1506,7 @@ bool Application::UpgradeFirmware(const std::string& url, const std::string& ver
                  "Firmware upgrade failed, restarting audio service and continuing operation...");
         audio_service_.Start();                              // Restart audio service
         board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);  // Restore power save level
-        display->ShowSystemUpdate(3, 0, cur_ver, version_info, "Upgrade failed");
+        display->ShowSystemUpdate(3, 0, cur_ver, version_info, globy::Tr("Upgrade failed", "Cập nhật thất bại"));
         audio_service_.PlaySound(Lang::Sounds::OGG_EXCLAMATION);
         vTaskDelay(pdMS_TO_TICKS(3000));
         display->ClearSystemUpdate();
@@ -1507,7 +1514,7 @@ bool Application::UpgradeFirmware(const std::string& url, const std::string& ver
     } else {
         // Upgrade success, reboot immediately
         ESP_LOGI(TAG, "Firmware upgrade successful, rebooting...");
-        display->ShowSystemUpdate(2, 100, cur_ver, version_info, "Update successful");
+        display->ShowSystemUpdate(2, 100, cur_ver, version_info, globy::Tr("Update successful", "Cập nhật thành công"));
         vTaskDelay(pdMS_TO_TICKS(1000));  // Brief pause to show message
         Reboot();
         return true;

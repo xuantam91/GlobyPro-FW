@@ -695,7 +695,7 @@ void GeneralTimer::TimerEventProcess(){
                     if (s_alarm_host) {
                         s_alarm_host->Schedule([message]() {
                             if (s_alarm_host) {
-                                s_alarm_host->Alert("Alarm", message.c_str(), "alarm_clock");
+                                s_alarm_host->Alert(globy::Tr("Alarm", "Báo thức"), message.c_str(), "alarm_clock");
                             }
                         });
                     }

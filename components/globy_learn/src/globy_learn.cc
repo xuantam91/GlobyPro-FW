@@ -19,6 +19,11 @@
 
 static const char* TAG = "GlobyLearn";
 
+extern "C" {
+extern const lv_font_t globy_font_vi_14;
+extern const lv_font_t globy_font_vi_20;
+}
+
 namespace globy {
 
 namespace {
@@ -301,7 +306,10 @@ std::string GlobyLearn::HttpRequest(const std::string& method, const std::string
                                     const std::string& body, bool use_auth, int* out_status) {
     if (out_status) *out_status = 0;
     if (host_ && !host_->IsDeviceIdle() && path.find("/result") == std::string::npos &&
-        path.find("/focus") == std::string::npos) {
+        path.find("/focus") == std::string::npos &&
+        path.find("/vocabulary") == std::string::npos &&
+        path.find("/speaking") == std::string::npos &&
+        path.find("/lessons") == std::string::npos) {
         return "";
     }
     if (host_) host_->SetWifiPerformance(true);
@@ -399,6 +407,14 @@ void GlobyLearn::FetchTodaySync() {
         if (cJSON* c = cJSON_GetObjectItem(st, "completedLessons"); cJSON_IsNumber(c)) {
             today_.completed_lessons = c->valueint;
         }
+        if (cJSON* lc = cJSON_GetObjectItem(st, "levelCompleted"); cJSON_IsNumber(lc)) {
+            today_.level_completed = lc->valueint;
+        } else {
+            today_.level_completed = today_.completed_lessons;
+        }
+        if (cJSON* lt = cJSON_GetObjectItem(st, "levelTotal"); cJSON_IsNumber(lt) && lt->valueint > 0) {
+            today_.level_total = lt->valueint;
+        }
     }
     if (cJSON* nl = cJSON_GetObjectItem(root, "nextLesson")) {
         if (cJSON* id = cJSON_GetObjectItem(nl, "id"); cJSON_IsString(id)) today_.lesson_id = id->valuestring;
@@ -410,6 +426,51 @@ void GlobyLearn::FetchTodaySync() {
         today_.summary = sum->valuestring;
     }
     today_.loaded = true;
+    cJSON_Delete(root);
+}
+
+void GlobyLearn::FetchLessonsSync() {
+    if (!IsLinked()) return;
+    const uint32_t gen = link_generation_.load();
+    int status = 0;
+    std::string raw = HttpRequest("GET", "/api/device/lessons", "", true, &status);
+    if (status != 200 || raw.empty() || gen != link_generation_.load()) return;
+
+    cJSON* root = cJSON_Parse(raw.c_str());
+    if (!root) return;
+
+    std::vector<LessonItem> parsed;
+    if (cJSON* arr = cJSON_GetObjectItem(root, "lessons"); cJSON_IsArray(arr)) {
+        cJSON* el = nullptr;
+        cJSON_ArrayForEach(el, arr) {
+            LessonItem item;
+            if (cJSON* f = cJSON_GetObjectItem(el, "id"); cJSON_IsString(f)) item.id = f->valuestring;
+            if (cJSON* f = cJSON_GetObjectItem(el, "title"); cJSON_IsString(f)) item.title = f->valuestring;
+            if (cJSON* f = cJSON_GetObjectItem(el, "week"); cJSON_IsNumber(f)) item.week = f->valueint;
+            if (cJSON* f = cJSON_GetObjectItem(el, "session"); cJSON_IsNumber(f)) item.session = f->valueint;
+            if (cJSON* f = cJSON_GetObjectItem(el, "completed"); cJSON_IsBool(f)) item.completed = cJSON_IsTrue(f);
+            if (!item.id.empty()) parsed.push_back(std::move(item));
+        }
+    }
+
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    if (gen != link_generation_.load()) { cJSON_Delete(root); return; }
+    if (cJSON* c = cJSON_GetObjectItem(root, "completed"); cJSON_IsNumber(c)) {
+        today_.level_completed = c->valueint;
+    }
+    if (cJSON* t = cJSON_GetObjectItem(root, "total"); cJSON_IsNumber(t) && t->valueint > 0) {
+        today_.level_total = t->valueint;
+    }
+    if (!parsed.empty()) {
+        lessons_ = std::move(parsed);
+        lesson_index_ = 0;
+        for (size_t i = 0; i < lessons_.size(); ++i) {
+            if (lessons_[i].id == today_.lesson_id) {
+                lesson_index_ = static_cast<int>(i);
+                break;
+            }
+        }
+    }
     cJSON_Delete(root);
 }
 
@@ -434,6 +495,10 @@ void GlobyLearn::FetchVocabularySync() {
     if (cJSON* lid = cJSON_GetObjectItem(root, "lessonId"); cJSON_IsString(lid)) {
         fetched_lesson_id = lid->valuestring;
     }
+    std::string fetched_title;
+    if (cJSON* lt = cJSON_GetObjectItem(root, "title"); cJSON_IsString(lt)) {
+        fetched_title = lt->valuestring;
+    }
 
     cJSON* items = cJSON_GetObjectItem(root, "items");
     if (cJSON_IsArray(items) && cJSON_GetArraySize(items) > 0) {
@@ -454,6 +519,11 @@ void GlobyLearn::FetchVocabularySync() {
             std::lock_guard<std::mutex> lock(data_mutex_);
             if (gen != link_generation_.load()) { cJSON_Delete(root); return; }
             if (!fetched_lesson_id.empty()) vocab_lesson_id_ = fetched_lesson_id;
+            if (!fetched_title.empty() &&
+                (today_.lesson_id.empty() || fetched_lesson_id == today_.lesson_id)) {
+                today_.lesson_title = fetched_title;
+                today_.loaded = true;
+            }
             vocab_list_ = std::move(parsed);
             vocab_loaded_ = true;
             vocab_index_ = 0;
@@ -468,7 +538,14 @@ void GlobyLearn::FetchSpeakingSync() {
     if (!IsLinked()) return;
     const uint32_t gen = link_generation_.load();
     int status = 0;
-    std::string raw = HttpRequest("GET", "/api/device/speaking", "", true, &status);
+    std::string path = "/api/device/speaking";
+    {
+        std::lock_guard<std::mutex> lock(data_mutex_);
+        if (!today_.lesson_id.empty()) {
+            path += "?lessonId=" + today_.lesson_id;
+        }
+    }
+    std::string raw = HttpRequest("GET", path, "", true, &status);
     if (status != 200 || raw.empty() || gen != link_generation_.load()) return;
 
     cJSON* root = cJSON_Parse(raw.c_str());
@@ -566,6 +643,7 @@ void GlobyLearn::SyncAllAsync() {
             ok = self->today_.loaded;
         }
         if (ok) {
+            self->FetchLessonsSync();
             self->FetchVocabularySync();
             self->FetchSpeakingSync();
         }
@@ -614,6 +692,10 @@ void GlobyLearn::ReportFocusCompletedAsync(int minutes) {
 }
 
 bool GlobyLearn::MarkVocabularyReview(const std::string& word, bool needs_review) {
+    if (!student_spoke_.load()) {
+        ESP_LOGW(TAG, "SubmitVocabResult rejected: student has not spoken yet");
+        return false;
+    }
     std::string lesson_id;
     bool found = false;
     {
@@ -656,7 +738,6 @@ bool GlobyLearn::MarkVocabularyReview(const std::string& word, bool needs_review
 }
 
 std::string GlobyLearn::ComputeFixedPairCode(std::string* out_qr_url) const {
-    static constexpr char kAlphabet[] = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"; // 32 unambiguous chars
     std::string mac = host_ ? host_->GetDeviceMac() : "00:00:00:00:00:00";
     std::string mac_compact;
     for (unsigned char ch : mac) {
@@ -669,12 +750,9 @@ std::string GlobyLearn::ComputeFixedPairCode(std::string* out_qr_url) const {
         h ^= ch;
         h *= 16777619u;
     }
-    std::string code(6, '2');
-    uint32_t v = h;
-    for (int i = 0; i < 6; ++i) {
-        code[i] = kAlphabet[v & 31u];
-        v = (v >> 5) ^ (h * (i + 3u));
-    }
+    char buf[8];
+    snprintf(buf, sizeof(buf), "%06u", static_cast<unsigned>(h % 1000000u));
+    std::string code(buf);
     if (out_qr_url) {
         *out_qr_url = std::string(kDefaultApiBase) + "/link?code=" + code + "&mac=" + mac_compact;
     }
@@ -828,7 +906,7 @@ void GlobyLearn::PollPairingTick() {
             if (pair_poll_timer_) esp_timer_stop(pair_poll_timer_);
             qrcode::QRCodeDisplay::GetInstance().Clear();
             host_->PlayBuiltinSound("success");
-            host_->ShowNotification("Linked!");
+            host_->ShowNotification(globy::Tr("Linked!", "Đã liên kết!"));
             active_section_ = Section::Rewards;
             SyncAllAsync();
             RenderUi();
@@ -849,6 +927,7 @@ void GlobyLearn::UnlinkDevice() {
         std::lock_guard<std::mutex> lock(data_mutex_);
         today_ = TodayData{};
         vocab_lesson_id_.clear();
+        vocab_list_.clear();
         vocab_list_.clear();
         vocab_loaded_ = false;
         vocab_index_ = 0;
@@ -897,6 +976,10 @@ void GlobyLearn::DisconnectRemoteAndUnlinkAsync() {
 
 bool GlobyLearn::SubmitVocabResult(const std::string& word, int score,
                                    const std::string& comment, bool needs_review) {
+    if (!student_spoke_.load()) {
+        ESP_LOGW(TAG, "SubmitVocabResult rejected: student has not spoken yet");
+        return false;
+    }
     std::string lesson_id;
     const int clamped_score = std::clamp(score, 0, 100);
     {
@@ -909,10 +992,12 @@ bool GlobyLearn::SubmitVocabResult(const std::string& word, int score,
         }
         last_score_ = clamped_score;
         has_last_score_ = true;
+        awaiting_score_ = false;
+        student_spoke_ = false;
         lesson_id = !vocab_lesson_id_.empty() ? vocab_lesson_id_ : today_.lesson_id;
         if (lesson_id.empty()) lesson_id = "a1-w01-s1";
     }
-    if (overlay_visible_ && active_section_.load() == Section::Vocabulary && host_) {
+    if (overlay_visible_ && host_) {
         host_->Schedule([this]() { RenderUi(); });
     }
     if (!IsLinked() || !host_ || host_->IsOfflineMode()) return false;
@@ -944,10 +1029,16 @@ bool GlobyLearn::SubmitVocabResult(const std::string& word, int score,
 
 bool GlobyLearn::SubmitSpeakingResult(const std::string& lesson_id, int score,
                                       const std::string& comment, bool completed) {
+    if (!student_spoke_.load()) {
+        ESP_LOGW(TAG, "SubmitSpeakingResult rejected: student has not spoken yet");
+        return false;
+    }
     {
         std::lock_guard<std::mutex> lock(data_mutex_);
         last_score_ = std::clamp(score, 0, 100);
         has_last_score_ = true;
+        awaiting_score_ = false;
+        student_spoke_ = false;
     }
     if (overlay_visible_ && host_) {
         host_->Schedule([this]() { RenderUi(); });
@@ -985,10 +1076,16 @@ bool GlobyLearn::SubmitSpeakingResult(const std::string& lesson_id, int score,
 
 bool GlobyLearn::SubmitPresentationResult(const std::string& lesson_id, int score,
                                           const std::string& comment, bool completed) {
+    if (!student_spoke_.load()) {
+        ESP_LOGW(TAG, "SubmitPresentationResult rejected: student has not spoken yet");
+        return false;
+    }
     {
         std::lock_guard<std::mutex> lock(data_mutex_);
         last_score_ = std::clamp(score, 0, 100);
         has_last_score_ = true;
+        awaiting_score_ = false;
+        student_spoke_ = false;
     }
     if (overlay_visible_ && host_) {
         host_->Schedule([this]() { RenderUi(); });
@@ -1038,7 +1135,7 @@ bool GlobyLearn::SubmitPresentationResult(const std::string& lesson_id, int scor
 bool GlobyLearn::StartGuidedPractice(Section mode) {
     if (!host_) return false;
     if (host_->IsOfflineMode()) {
-        host_->ShowNotification("Connect Wi-Fi for AI");
+        host_->ShowNotification(globy::Tr("Connect Wi-Fi for AI", "Cần Wi-Fi cho AI"));
         return false;
     }
     if (mode == Section::Vocabulary && IsLinked()) {
@@ -1048,7 +1145,7 @@ bool GlobyLearn::StartGuidedPractice(Section mode) {
             ready = vocab_loaded_;
         }
         if (!ready) {
-            host_->ShowNotification("Syncing vocab...");
+            host_->ShowNotification(globy::Tr("Syncing vocab...", "Đang đồng bộ từ..."));
             SyncAllAsync();
             return false;
         }
@@ -1065,28 +1162,26 @@ bool GlobyLearn::LaunchGuidedPracticePrompt(Section mode) {
         if (mode == Section::Vocabulary) {
             std::string cur_word = "apple";
             std::string cur_example = "I eat a red apple every morning.";
+            bool is_last_word = false;
             if (!vocab_list_.empty()) {
-                const auto& cur = vocab_list_[vocab_index_ % vocab_list_.size()];
+                const size_t idx = vocab_index_ % vocab_list_.size();
+                const auto& cur = vocab_list_[idx];
                 cur_word = cur.word;
                 cur_example = cur.example;
+                is_last_word = (idx + 1 >= vocab_list_.size());
             }
-            if (cur_example.size() > 90) {
-                cur_example = cur_example.substr(0, 87) + "...";
+            if (cur_example.size() > 45) {
+                cur_example = cur_example.substr(0, 42) + "...";
             }
-            prompt = "Teach vocab '" + cur_word + "' slowly in English only. "
-                     "Say word 2x, explain meaning, read '" + cur_example + "'. "
-                     "Ask " + today_.student_name + " to repeat word and make own sentence. "
-                     "Grade 0-100 via submit_vocab_result, then ask 'Repeat or next word?'. "
-                     "If user says next, new word, continue, yes, or tiep theo, call open_section(section=\"next_vocab\") and teach the returned word.";
+            prompt = "Teach '" + cur_word + "' ('" + cur_example + "') to " + today_.student_name +
+                     ". Say 2x + sentence, ask to repeat, WAIT. After ANY reply, MUST call self.learn.submit_vocab_result, say score, ask 'Again or next?'." +
+                     std::string(is_last_word ? " (Last)" : "");
         } else if (mode == Section::Speaking) {
-            prompt = "Speaking coach for " + today_.student_name + " on '" + lesson_speaking_.title + "' in slow English only. "
-                     "Call self.learn.get_info(topic=\"speaking\") for questions. "
-                     "Introduce topic, ask ONE question at a time and WAIT for student reply. "
-                     "Do NOT grade until student answers, then call submit_practice_result(mode=\"speaking\").";
+            prompt = "Speaking coach for " + today_.student_name + ": '" + lesson_speaking_.title +
+                     "'. Call get_info(topic=\"speaking\"), ask 1 question, then WAIT for student reply.";
         } else if (mode == Section::Presentation) {
-            prompt = "Presentation coach for " + today_.student_name + " on '" + speaking_.title + "' in slow English only. "
-                     "Call self.learn.get_info(topic=\"presentation\") for outline. "
-                     "Introduce outline, ask 1 quick question & WAIT for reply, then let student present & WAIT before grading via submit_practice_result(mode=\"presentation\").";
+            prompt = "Presentation coach for " + today_.student_name + ": '" + speaking_.title +
+                     "'. Call get_info(topic=\"presentation\"), invite student to present, then WAIT for them.";
         } else {
             return false;
         }
@@ -1096,12 +1191,17 @@ bool GlobyLearn::LaunchGuidedPracticePrompt(Section mode) {
     {
         std::lock_guard<std::mutex> lock(data_mutex_);
         has_last_score_ = false;
+        awaiting_score_ = false;
+        student_spoke_ = false;
+        in_lesson_intro_ = false;
+        last_sent_prompt_ = prompt;
     }
     if (!overlay_visible_ || active_section_.load() != mode) {
         OpenSection(mode);
     }
-    if (status_pill_label_ && host_->LockDisplay(200)) {
-        lv_label_set_text(status_pill_label_, "AI Practicing...");
+    if (status_title_label_ && status_sub_label_ && host_->LockDisplay(200)) {
+        lv_label_set_text(status_title_label_, globy::Tr("Listen carefully", "Nghe kỹ nhé"));
+        lv_label_set_text(status_sub_label_, globy::Tr("Connecting AI...", "Đang kết nối AI..."));
         host_->UnlockDisplay();
     }
     host_->StopAllExternalMedia();
@@ -1122,15 +1222,19 @@ std::string GlobyLearn::StepVocabulary(int delta) {
             vocab_index_ = (vocab_index_ + delta + n) % n;
             vocab_show_sentence_ = false;
             has_last_score_ = false;
+            awaiting_score_ = false;
+            student_spoke_ = false;
             last_user_speech_.clear();
             const auto& v = vocab_list_[vocab_index_];
             cJSON_AddBoolToObject(root, "success", true);
             cJSON_AddNumberToObject(root, "index", vocab_index_ + 1);
             cJSON_AddNumberToObject(root, "total", n);
+            cJSON_AddBoolToObject(root, "is_last_word", (vocab_index_ + 1 >= n));
             cJSON_AddStringToObject(root, "word", v.word.c_str());
             cJSON_AddStringToObject(root, "ipa", v.ipa.c_str());
             cJSON_AddStringToObject(root, "meaning", v.meaning.c_str());
             cJSON_AddStringToObject(root, "example", v.example.c_str());
+            cJSON_AddStringToObject(root, "next_step", "Teach this new word briefly (word 2x + sentence), ask student to repeat, and WAIT.");
         }
     }
     if (host_ && overlay_visible_ && active_section_.load() == Section::Vocabulary) {
@@ -1143,14 +1247,131 @@ std::string GlobyLearn::StepVocabulary(int delta) {
     return out;
 }
 
+std::string GlobyLearn::RepeatCurrent() {
+    {
+        std::lock_guard<std::mutex> lock(data_mutex_);
+        vocab_show_sentence_ = false;
+        has_last_score_ = false;
+        awaiting_score_ = false;
+        student_spoke_ = false;
+        last_user_speech_.clear();
+    }
+    if (host_ && overlay_visible_) {
+        host_->Schedule([this]() { RenderUi(); });
+    }
+    return "{\"success\":true,\"next_step\":\"Say the word and sentence once clearly, then WAIT for student to repeat.\"}";
+}
+
+void GlobyLearn::FetchSelectedLessonContentAsync(bool start_after_fetch) {
+    if (!host_ || host_->IsOfflineMode() || !IsLinked()) {
+        if (start_after_fetch && host_) {
+            const Section sec = active_section_.load();
+            host_->Schedule([this, sec]() {
+                in_lesson_intro_ = false;
+                LaunchGuidedPracticePrompt(sec);
+            });
+        }
+        return;
+    }
+    struct FetchCtx { GlobyLearn* self; bool start; };
+    auto* ctx = new FetchCtx{this, start_after_fetch};
+    if (xTaskCreate([](void* arg) {
+        auto* c = static_cast<FetchCtx*>(arg);
+        c->self->FetchVocabularySync();
+        c->self->FetchSpeakingSync();
+        if (c->self->host_) {
+            c->self->host_->Schedule([self = c->self, start = c->start]() {
+                if (start) {
+                    const Section sec = self->active_section_.load();
+                    {
+                        std::lock_guard<std::mutex> lock(self->data_mutex_);
+                        self->in_lesson_intro_ = false;
+                    }
+                    self->LaunchGuidedPracticePrompt(sec);
+                } else if (self->overlay_visible_) {
+                    self->RenderUi();
+                }
+            });
+        }
+        delete c;
+        vTaskDelete(nullptr);
+    }, "learn_lesson", 8192, ctx, 3, nullptr) != pdPASS) {
+        delete ctx;
+    }
+}
+
+std::string GlobyLearn::StepLesson(int delta, bool start_immediately) {
+    cJSON* root = cJSON_CreateObject();
+    {
+        std::lock_guard<std::mutex> lock(data_mutex_);
+        if (!lessons_.empty()) {
+            const int n = static_cast<int>(lessons_.size());
+            lesson_index_ = (lesson_index_ + delta + n) % n;
+            const auto& l = lessons_[lesson_index_];
+            today_.lesson_id = l.id;
+            today_.lesson_title = l.title;
+            today_.week = l.week;
+            today_.session = l.session;
+        } else {
+            int idx = (std::max(1, today_.week) - 1) * 3 + (std::clamp(today_.session, 1, 3) - 1);
+            idx = (idx + delta + 36) % 36;
+            today_.week = (idx / 3) + 1;
+            today_.session = (idx % 3) + 1;
+            std::string lvl = today_.level.empty() ? "a1" : today_.level;
+            for (auto& ch : lvl) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            char lid[24];
+            snprintf(lid, sizeof(lid), "%s-w%02d-s%d", lvl.c_str(), today_.week, today_.session);
+            today_.lesson_id = lid;
+            char ltitle[40];
+            snprintf(ltitle, sizeof(ltitle), "Week %d - Session %d", today_.week, today_.session);
+            today_.lesson_title = ltitle;
+        }
+        vocab_list_.clear();
+        vocab_loaded_ = false;
+        vocab_index_ = 0;
+        vocab_show_sentence_ = false;
+        speaking_slide_ = 0;
+        has_last_score_ = false;
+        awaiting_score_ = false;
+        student_spoke_ = false;
+        last_user_speech_.clear();
+        cJSON_AddBoolToObject(root, "success", true);
+        cJSON_AddStringToObject(root, "lessonId", today_.lesson_id.c_str());
+        cJSON_AddStringToObject(root, "title", today_.lesson_title.c_str());
+        cJSON_AddNumberToObject(root, "week", today_.week);
+        cJSON_AddNumberToObject(root, "session", today_.session);
+    }
+    if (host_ && overlay_visible_) {
+        host_->Schedule([this]() { RenderUi(); });
+    }
+    FetchSelectedLessonContentAsync(start_immediately);
+    char* str = cJSON_PrintUnformatted(root);
+    std::string out = str ? str : "{\"success\":false}";
+    if (str) cJSON_free(str);
+    cJSON_Delete(root);
+    return out;
+}
+
+void GlobyLearn::ExitSession() {
+    if (host_ && !host_->IsDeviceIdle()) {
+        host_->StopAiSession();
+    }
+    CloseOverlay();
+}
+
 bool GlobyLearn::OpenSection(Section section) {
     if (!host_ || section == Section::None) return false;
     {
         std::lock_guard<std::mutex> lock(data_mutex_);
         has_last_score_ = false;
+        awaiting_score_ = false;
+        student_spoke_ = false;
         last_user_speech_.clear();
         vocab_show_sentence_ = false;
         disconnect_confirm_ = false;
+        in_lesson_intro_ = (section == Section::Vocabulary ||
+                            section == Section::Speaking ||
+                            section == Section::Presentation);
         if (section == Section::Pairing) {
             profile_action_index_ = 1;
         } else if (section == Section::Rewards) {
@@ -1179,7 +1400,23 @@ bool GlobyLearn::OpenSection(Section section) {
 }
 
 void GlobyLearn::OnDeviceStateChanged(int new_state) {
-    device_state_ = new_state;
+    const int prev_state = device_state_.exchange(new_state);
+    if (active_section_ == Section::Vocabulary ||
+        active_section_ == Section::Speaking ||
+        active_section_ == Section::Presentation) {
+        std::lock_guard<std::mutex> lock(data_mutex_);
+        if (!in_lesson_intro_) {
+            if (prev_state == 5 && new_state != 5 && student_spoke_ && !has_last_score_) {
+                awaiting_score_ = true;
+            }
+            if (new_state == 4 && prev_state != 4) {
+                has_last_score_ = false;
+            }
+        }
+    } else if (new_state == 4 && prev_state != 4) {
+        std::lock_guard<std::mutex> lock(data_mutex_);
+        has_last_score_ = false;
+    }
     if (overlay_visible_ && host_) {
         host_->Schedule([this]() {
             if (overlay_visible_) RenderUi();
@@ -1215,7 +1452,7 @@ void GlobyLearn::OnAiSpeechText(const std::string& text) {
                 }
             }
         }
-        if (is_sentence_cue && !vocab_show_sentence_) {
+        if (!has_last_score_ && is_sentence_cue && !vocab_show_sentence_) {
             vocab_show_sentence_ = true;
             changed = true;
         }
@@ -1225,22 +1462,23 @@ void GlobyLearn::OnAiSpeechText(const std::string& text) {
     }
 }
 
-void GlobyLearn::OnUserSpeechText(const std::string& /*text*/) {
-    // Transcripts are intentionally hidden on Learn screens to keep UI clean.
-}
-
-void GlobyLearn::PulseTimerCb(lv_timer_t* timer) {
-    auto* self = static_cast<GlobyLearn*>(lv_timer_get_user_data(timer));
-    if (!self || !self->overlay_visible_ || self->device_state_.load() != 5) return;
-    self->pulse_on_ = !self->pulse_on_;
-    if (self->card_) {
-        lv_obj_set_style_border_width(self->card_, self->pulse_on_ ? 2 : 1, 0);
-        lv_obj_set_style_border_color(self->card_,
-            lv_color_hex(self->pulse_on_ ? 0x10B981 : 0x34D399), 0);
+void GlobyLearn::OnUserSpeechText(const std::string& text) {
+    if (!overlay_visible_ || text.empty()) return;
+    std::lock_guard<std::mutex> lock(data_mutex_);
+    if ((!last_sent_prompt_.empty() && text == last_sent_prompt_) ||
+        text.rfind("Teach '", 0) == 0 ||
+        text.rfind("Speaking coach for ", 0) == 0 ||
+        text.rfind("Presentation coach for ", 0) == 0) {
+        return;
     }
-    if (self->status_pill_label_) {
-        lv_label_set_text(self->status_pill_label_,
-            self->pulse_on_ ? "o Your Turn! Speak" : "* Your Turn! Speak");
+    if (!in_lesson_intro_ && !has_last_score_) {
+        student_spoke_ = true;
+        awaiting_score_ = true;
+        if (host_) {
+            host_->Schedule([this]() {
+                if (overlay_visible_) RenderUi();
+            });
+        }
     }
 }
 
@@ -1263,7 +1501,7 @@ bool GlobyLearn::OnPowerClick() {
 
     auto launch_ai = [this](const std::string& prompt) {
         if (host_->IsOfflineMode()) {
-            host_->ShowNotification("Connect Wi-Fi for AI");
+            host_->ShowNotification(globy::Tr("Connect Wi-Fi for AI", "Cần Wi-Fi cho AI"));
             return false;
         }
         CloseOverlay();
@@ -1294,11 +1532,34 @@ bool GlobyLearn::OnPowerClick() {
             return launch_ai(prompt);
         }
         case Section::Vocabulary:
-            return StartGuidedPractice(Section::Vocabulary);
         case Section::Speaking:
-            return StartGuidedPractice(Section::Speaking);
-        case Section::Presentation:
-            return StartGuidedPractice(Section::Presentation);
+        case Section::Presentation: {
+            bool was_intro = false;
+            bool content_ready = true;
+            {
+                std::lock_guard<std::mutex> lock(data_mutex_);
+                if (in_lesson_intro_) {
+                    in_lesson_intro_ = false;
+                    was_intro = true;
+                }
+                if (active_section_ == Section::Vocabulary && IsLinked() && !vocab_loaded_) {
+                    content_ready = false;
+                }
+            }
+            if (was_intro) {
+                RenderUi();
+                if (!content_ready) {
+                    FetchSelectedLessonContentAsync(false);
+                }
+                return true;
+            }
+            if (!content_ready) {
+                FetchSelectedLessonContentAsync(false);
+                if (host_) host_->ShowNotification(globy::Tr("Loading lesson...", "Đang tải bài..."));
+                return true;
+            }
+            return StartGuidedPractice(active_section_.load());
+        }
         case Section::Listening: {
             std::string prompt;
             {
@@ -1327,7 +1588,7 @@ bool GlobyLearn::OnPowerClick() {
             if (page == 0) {
                 if (IsLinked()) {
                     SyncAllAsync();
-                    host_->ShowNotification("Syncing...");
+                    host_->ShowNotification(globy::Tr("Syncing...", "Đang đồng bộ..."));
                 } else {
                     {
                         std::lock_guard<std::mutex> lock(data_mutex_);
@@ -1336,7 +1597,7 @@ bool GlobyLearn::OnPowerClick() {
                     RenderUi();
                 }
             } else if (page == 1) {
-                qr.Show(qr_url, "Code: " + code + "\nlearn.globy.tech");
+                qr.Show(qr_url, std::string(globy::Tr("Code: ", "Mã: ")) + code + "\nlearn.globy.tech");
             } else {
                 if (!IsLinked()) {
                     {
@@ -1357,7 +1618,7 @@ bool GlobyLearn::OnPowerClick() {
                         profile_action_index_ = 1;
                     }
                     DisconnectRemoteAndUnlinkAsync();
-                    host_->ShowNotification("Disconnected");
+                    host_->ShowNotification(globy::Tr("Disconnected", "Đã ngắt kết nối"));
                     StartPairingAsync();
                 }
             }
@@ -1395,6 +1656,19 @@ bool GlobyLearn::OnVolumeClick(int direction) {
         RenderUi();
         return true;
     }
+    if (active_section_ == Section::Vocabulary ||
+        active_section_ == Section::Speaking ||
+        active_section_ == Section::Presentation) {
+        bool intro = false;
+        {
+            std::lock_guard<std::mutex> lock(data_mutex_);
+            intro = in_lesson_intro_;
+        }
+        if (intro) {
+            StepLesson(delta, false);
+            return true;
+        }
+    }
     if (active_section_ == Section::Vocabulary) {
         {
             std::lock_guard<std::mutex> lock(data_mutex_);
@@ -1412,7 +1686,16 @@ bool GlobyLearn::OnVolumeClick(int direction) {
     if (active_section_ == Section::Speaking) {
         {
             std::lock_guard<std::mutex> lock(data_mutex_);
-            const int total_slides = 2 + static_cast<int>(speaking_.key_points.size());
+            const int total_slides = std::max(1, static_cast<int>(lesson_speaking_.questions.size()));
+            speaking_slide_ = (speaking_slide_ + delta + total_slides) % total_slides;
+        }
+        RenderUi();
+        return true;
+    }
+    if (active_section_ == Section::Presentation) {
+        {
+            std::lock_guard<std::mutex> lock(data_mutex_);
+            const int total_slides = std::max(1, 1 + static_cast<int>(speaking_.key_points.size()));
             speaking_slide_ = (speaking_slide_ + delta + total_slides) % total_slides;
         }
         RenderUi();
@@ -1548,19 +1831,19 @@ void GlobyLearn::CreateUi() {
     const lv_font_t* text_font = text_font_ptr
         ? static_cast<const lv_font_t*>(text_font_ptr)
         : &lv_font_montserrat_14;
-    const lv_font_t* hero_icon_font = icon_font_ptr
+    const lv_font_t* icon_font = icon_font_ptr
         ? static_cast<const lv_font_t*>(icon_font_ptr)
-        : (large_icon_font_ptr ? static_cast<const lv_font_t*>(large_icon_font_ptr) : &lv_font_montserrat_20);
+        : &lv_font_montserrat_20;
 
     const int theme_id = host_->GetSettingsInt("idle_screen", "theme", 1);
+    cached_theme_id_ = theme_id;
     const auto& ui_pal = globy::GetGlobyUiPalette(theme_id);
 
     overlay_ = lv_obj_create(lv_screen_active());
     lv_obj_set_size(overlay_, w, h);
     lv_obj_set_pos(overlay_, 0, 0);
-    lv_obj_set_style_bg_color(overlay_, lv_color_hex(ui_pal.is_dark ? 0x101D32 : ui_pal.bg_top), 0);
-    lv_obj_set_style_bg_grad_color(overlay_, lv_color_hex(ui_pal.is_dark ? 0x182B49 : ui_pal.bg_top), 0);
-    lv_obj_set_style_bg_grad_dir(overlay_, ui_pal.is_dark ? LV_GRAD_DIR_VER : LV_GRAD_DIR_NONE, 0);
+    lv_obj_set_style_bg_color(overlay_, lv_color_hex(ui_pal.bg_top), 0);
+    lv_obj_set_style_bg_grad_dir(overlay_, LV_GRAD_DIR_NONE, 0);
     lv_obj_set_style_bg_opa(overlay_, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(overlay_, 0, 0);
     lv_obj_set_style_radius(overlay_, 0, 0);
@@ -1568,122 +1851,172 @@ void GlobyLearn::CreateUi() {
     lv_obj_clear_flag(overlay_, LV_OBJ_FLAG_SCROLLABLE);
 
     header_label_ = lv_label_create(overlay_);
-    lv_obj_set_width(header_label_, 110);
+    lv_obj_set_width(header_label_, 120);
     lv_label_set_long_mode(header_label_, LV_LABEL_LONG_CLIP);
-    lv_obj_set_style_text_font(header_label_, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(header_label_, lv_color_hex(ui_pal.is_dark ? 0xF2F5FC : ui_pal.text_primary), 0);
-    lv_obj_align(header_label_, LV_ALIGN_TOP_LEFT, 22, 20);
+    lv_obj_set_style_text_font(header_label_, &globy_font_vi_20, 0);
+    lv_obj_set_style_text_color(header_label_, lv_color_hex(ui_pal.text_primary), 0);
+    lv_obj_align(header_label_, LV_ALIGN_TOP_LEFT, 20, 12);
 
     badge_label_ = lv_label_create(overlay_);
-    lv_obj_set_width(badge_label_, 82);
+    lv_obj_set_width(badge_label_, 80);
     lv_label_set_long_mode(badge_label_, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(badge_label_, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_style_text_font(badge_label_, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(badge_label_, lv_color_hex(ui_pal.is_dark ? 0xFBBF24 : ui_pal.accent), 0);
-    lv_obj_align(badge_label_, LV_ALIGN_TOP_RIGHT, -22, 23);
+    lv_obj_set_style_text_font(badge_label_, &globy_font_vi_14, 0);
+    lv_obj_set_style_text_color(badge_label_, lv_color_hex(ui_pal.text_secondary), 0);
+    lv_obj_align(badge_label_, LV_ALIGN_TOP_RIGHT, -20, 16);
 
-    card_ = lv_obj_create(overlay_);
-    lv_obj_set_size(card_, w - 36, h - 108);
-    lv_obj_align(card_, LV_ALIGN_TOP_MID, 0, 50);
-    lv_obj_set_style_bg_color(card_, lv_color_hex(ui_pal.is_dark ? 0x1A2D4D : ui_pal.card_bg), 0);
-    lv_obj_set_style_bg_opa(card_, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(card_, 1, 0);
-    lv_obj_set_style_border_color(card_, lv_color_hex(ui_pal.is_dark ? 0x2E4A75 : ui_pal.card_border), 0);
-    lv_obj_set_style_radius(card_, 20, 0);
-    lv_obj_set_style_pad_all(card_, 10, 0);
-    lv_obj_set_style_pad_row(card_, 4, 0);
-    lv_obj_set_flex_flow(card_, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(card_, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_clear_flag(card_, LV_OBJ_FLAG_SCROLLABLE);
+    progress_bar_ = lv_bar_create(overlay_);
+    lv_obj_set_size(progress_bar_, w - 40, 4);
+    lv_obj_align(progress_bar_, LV_ALIGN_TOP_MID, 0, 44);
+    lv_bar_set_range(progress_bar_, 0, 1000);
+    lv_bar_set_value(progress_bar_, 0, LV_ANIM_OFF);
+    lv_obj_set_style_radius(progress_bar_, 2, LV_PART_MAIN);
+    lv_obj_set_style_radius(progress_bar_, 2, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(progress_bar_, lv_color_hex(ui_pal.card_bg), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(progress_bar_, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(progress_bar_, lv_color_hex(ui_pal.accent), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(progress_bar_, LV_OPA_COVER, LV_PART_INDICATOR);
 
-    icon_circle_ = lv_obj_create(card_);
-    lv_obj_set_size(icon_circle_, 40, 40);
-    lv_obj_set_style_bg_color(icon_circle_, lv_color_hex(ui_pal.is_dark ? 0x234B82 : ui_pal.card_sel_bg), 0);
-    lv_obj_set_style_border_width(icon_circle_, 0, 0);
-    lv_obj_set_style_radius(icon_circle_, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_pad_all(icon_circle_, 0, 0);
-    lv_obj_clear_flag(icon_circle_, LV_OBJ_FLAG_SCROLLABLE);
+    intro_progress_label_ = lv_label_create(overlay_);
+    lv_obj_set_width(intro_progress_label_, w - 40);
+    lv_label_set_long_mode(intro_progress_label_, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_align(intro_progress_label_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(intro_progress_label_, &globy_font_vi_14, 0);
+    lv_obj_set_style_text_color(intro_progress_label_, lv_color_hex(ui_pal.text_secondary), 0);
+    lv_obj_align(intro_progress_label_, LV_ALIGN_TOP_MID, 0, 52);
+    lv_obj_add_flag(intro_progress_label_, LV_OBJ_FLAG_HIDDEN);
 
-    hero_icon_label_ = lv_label_create(icon_circle_);
-    lv_obj_set_style_text_font(hero_icon_label_, hero_icon_font, 0);
-    lv_obj_set_style_text_color(hero_icon_label_, lv_color_hex(ui_pal.is_dark ? 0x60A5FA : ui_pal.accent), 0);
-    lv_obj_center(hero_icon_label_);
+    content_box_ = lv_obj_create(overlay_);
+    lv_obj_set_size(content_box_, w - 40, std::max(100, h - 168));
+    lv_obj_align(content_box_, LV_ALIGN_TOP_MID, 0, 48);
+    lv_obj_set_style_bg_opa(content_box_, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(content_box_, 0, 0);
+    lv_obj_set_style_pad_all(content_box_, 0, 0);
+    lv_obj_set_style_pad_row(content_box_, 4, 0);
+    lv_obj_set_flex_flow(content_box_, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(content_box_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_clear_flag(content_box_, LV_OBJ_FLAG_SCROLLABLE);
 
-    scroll_box_ = lv_obj_create(card_);
-    lv_obj_set_width(scroll_box_, LV_PCT(100));
-    lv_obj_set_flex_grow(scroll_box_, 1);
-    lv_obj_set_style_bg_opa(scroll_box_, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(scroll_box_, 0, 0);
-    lv_obj_set_style_pad_all(scroll_box_, 0, 0);
-    lv_obj_set_style_pad_row(scroll_box_, 2, 0);
-    lv_obj_set_flex_flow(scroll_box_, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(scroll_box_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_clear_flag(scroll_box_, LV_OBJ_FLAG_SCROLLABLE);
-
-    constexpr int kEmbQrSz = 132;
+    constexpr int kEmbQrSz = 84;
     link_qr_buf_ = heap_caps_malloc(kEmbQrSz * kEmbQrSz * sizeof(uint16_t),
                                     MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM);
     if (link_qr_buf_) {
-        link_qr_canvas_ = lv_canvas_create(scroll_box_);
+        link_qr_canvas_ = lv_canvas_create(content_box_);
         lv_canvas_set_buffer(link_qr_canvas_, link_qr_buf_, kEmbQrSz, kEmbQrSz, LV_COLOR_FORMAT_RGB565);
         lv_obj_set_size(link_qr_canvas_, kEmbQrSz, kEmbQrSz);
-        lv_obj_set_style_radius(link_qr_canvas_, 10, 0);
+        lv_obj_set_style_radius(link_qr_canvas_, 8, 0);
         lv_obj_set_style_clip_corner(link_qr_canvas_, true, 0);
         lv_obj_add_flag(link_qr_canvas_, LV_OBJ_FLAG_HIDDEN);
     }
 
-    main_title_label_ = lv_label_create(scroll_box_);
+    intro_star_icon_ = lv_label_create(content_box_);
+    lv_obj_set_style_text_font(intro_star_icon_, icon_font, 0);
+    lv_obj_set_style_text_color(intro_star_icon_, lv_color_hex(0xF59E0B), 0);
+    lv_obj_set_style_transform_pivot_x(intro_star_icon_, LV_PCT(50), 0);
+    lv_obj_set_style_transform_pivot_y(intro_star_icon_, LV_PCT(50), 0);
+    lv_obj_set_style_transform_scale(intro_star_icon_, 384, 0);
+    lv_label_set_text(intro_star_icon_, MATERIAL_SYMBOLS_STAR);
+    lv_obj_add_flag(intro_star_icon_, LV_OBJ_FLAG_HIDDEN);
+
+    profile_stars_row_ = lv_obj_create(content_box_);
+    lv_obj_set_size(profile_stars_row_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_opa(profile_stars_row_, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(profile_stars_row_, 0, 0);
+    lv_obj_set_style_pad_all(profile_stars_row_, 0, 0);
+    lv_obj_set_style_pad_column(profile_stars_row_, 8, 0);
+    lv_obj_set_flex_flow(profile_stars_row_, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(profile_stars_row_, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_clear_flag(profile_stars_row_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(profile_stars_row_, LV_OBJ_FLAG_HIDDEN);
+
+    profile_star_icon_ = lv_label_create(profile_stars_row_);
+    lv_obj_set_style_text_font(profile_star_icon_, icon_font, 0);
+    lv_obj_set_style_text_color(profile_star_icon_, lv_color_hex(0xF59E0B), 0);
+    lv_obj_set_style_transform_pivot_x(profile_star_icon_, LV_PCT(50), 0);
+    lv_obj_set_style_transform_pivot_y(profile_star_icon_, LV_PCT(50), 0);
+    lv_obj_set_style_transform_scale(profile_star_icon_, 320, 0);
+    lv_label_set_text(profile_star_icon_, MATERIAL_SYMBOLS_STAR);
+
+    profile_stars_label_ = lv_label_create(profile_stars_row_);
+    lv_obj_set_style_text_font(profile_stars_label_, &globy_font_vi_20, 0);
+    lv_obj_set_style_text_color(profile_stars_label_, lv_color_hex(ui_pal.text_primary), 0);
+
+    main_title_label_ = lv_label_create(content_box_);
     lv_obj_set_width(main_title_label_, LV_PCT(100));
     lv_obj_set_style_text_align(main_title_label_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_font(main_title_label_, text_font, 0);
-    lv_obj_set_style_text_color(main_title_label_, lv_color_hex(ui_pal.is_dark ? 0xFFFFFF : ui_pal.text_primary), 0);
-    lv_label_set_long_mode(main_title_label_, LV_LABEL_LONG_DOT);
-    lv_obj_set_style_anim_duration(main_title_label_, 9000, 0);
+    lv_obj_set_style_text_font(main_title_label_, &globy_font_vi_20, 0);
+    lv_obj_set_style_text_color(main_title_label_, lv_color_hex(ui_pal.text_primary), 0);
+    lv_obj_set_style_text_line_space(main_title_label_, 2, 0);
+    lv_label_set_long_mode(main_title_label_, LV_LABEL_LONG_WRAP);
 
-    ipa_label_ = lv_label_create(scroll_box_);
+    ipa_label_ = lv_label_create(content_box_);
     lv_obj_set_width(ipa_label_, LV_PCT(100));
     lv_obj_set_style_text_align(ipa_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(ipa_label_, text_font, 0);
-    lv_obj_set_style_text_color(ipa_label_, lv_color_hex(ui_pal.is_dark ? 0x93C5FD : ui_pal.accent), 0);
+    lv_obj_set_style_text_color(ipa_label_, lv_color_hex(ui_pal.accent), 0);
     lv_label_set_long_mode(ipa_label_, LV_LABEL_LONG_CLIP);
     lv_obj_add_flag(ipa_label_, LV_OBJ_FLAG_HIDDEN);
 
-    sub_label_ = lv_label_create(scroll_box_);
+    sub_label_ = lv_label_create(content_box_);
     lv_obj_set_width(sub_label_, LV_PCT(100));
     lv_obj_set_style_text_align(sub_label_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_font(sub_label_, text_font, 0);
-    lv_obj_set_style_text_color(sub_label_, lv_color_hex(ui_pal.is_dark ? 0xCBD5E1 : ui_pal.text_secondary), 0);
-    lv_label_set_long_mode(sub_label_, LV_LABEL_LONG_DOT);
-    lv_obj_set_style_anim_duration(sub_label_, 9000, 0);
+    lv_obj_set_style_text_font(sub_label_, &globy_font_vi_14, 0);
+    lv_obj_set_style_text_color(sub_label_, lv_color_hex(ui_pal.text_secondary), 0);
+    lv_obj_set_style_text_line_space(sub_label_, 2, 0);
+    lv_label_set_long_mode(sub_label_, LV_LABEL_LONG_WRAP);
 
-    stt_label_ = lv_label_create(card_);
-    lv_obj_set_width(stt_label_, LV_PCT(100));
-    lv_obj_set_style_text_align(stt_label_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_font(stt_label_, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(stt_label_, lv_color_hex(0x34D399), 0);
-    lv_label_set_long_mode(stt_label_, LV_LABEL_LONG_SCROLL_CIRCULAR);
-    lv_obj_set_style_anim_duration(stt_label_, 8000, 0);
-    lv_obj_add_flag(stt_label_, LV_OBJ_FLAG_HIDDEN);
+    status_card_ = lv_obj_create(overlay_);
+    lv_obj_set_size(status_card_, w - 36, 52);
+    lv_obj_align(status_card_, LV_ALIGN_BOTTOM_MID, 0, -66);
+    lv_obj_set_style_bg_color(status_card_, lv_color_hex(ui_pal.card_sel_bg), 0);
+    lv_obj_set_style_bg_opa(status_card_, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(status_card_, 2, 0);
+    lv_obj_set_style_border_color(status_card_, lv_color_hex(ui_pal.card_border), 0);
+    lv_obj_set_style_radius(status_card_, 16, 0);
+    lv_obj_set_style_pad_hor(status_card_, 14, 0);
+    lv_obj_set_style_pad_ver(status_card_, 6, 0);
+    lv_obj_set_style_pad_column(status_card_, 14, 0);
+    lv_obj_set_flex_flow(status_card_, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(status_card_, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_clear_flag(status_card_, LV_OBJ_FLAG_SCROLLABLE);
 
-    status_pill_ = lv_obj_create(card_);
-    lv_obj_set_size(status_pill_, LV_PCT(100), 28);
-    lv_obj_set_style_bg_color(status_pill_, lv_color_hex(ui_pal.is_dark ? 0x397CD0 : ui_pal.accent), 0);
-    lv_obj_set_style_border_width(status_pill_, 0, 0);
-    lv_obj_set_style_radius(status_pill_, 15, 0);
-    lv_obj_set_style_pad_all(status_pill_, 0, 0);
-    lv_obj_clear_flag(status_pill_, LV_OBJ_FLAG_SCROLLABLE);
+    status_icon_label_ = lv_label_create(status_card_);
+    lv_obj_set_style_text_font(status_icon_label_, icon_font, 0);
+    lv_obj_set_style_text_color(status_icon_label_, lv_color_hex(ui_pal.accent), 0);
+    lv_obj_set_style_transform_pivot_x(status_icon_label_, LV_PCT(50), 0);
+    lv_obj_set_style_transform_pivot_y(status_icon_label_, LV_PCT(50), 0);
+    lv_obj_set_style_transform_scale(status_icon_label_, 320, 0);
 
-    status_pill_label_ = lv_label_create(status_pill_);
-    lv_obj_set_style_text_font(status_pill_label_, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(status_pill_label_, lv_color_hex(0xFFFFFF), 0);
-    lv_obj_center(status_pill_label_);
+    lv_obj_t* status_text_col = lv_obj_create(status_card_);
+    lv_obj_set_flex_grow(status_text_col, 1);
+    lv_obj_set_height(status_text_col, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_opa(status_text_col, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(status_text_col, 0, 0);
+    lv_obj_set_style_pad_all(status_text_col, 0, 0);
+    lv_obj_set_style_pad_row(status_text_col, 1, 0);
+    lv_obj_set_flex_flow(status_text_col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(status_text_col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_clear_flag(status_text_col, LV_OBJ_FLAG_SCROLLABLE);
+
+    status_title_label_ = lv_label_create(status_text_col);
+    lv_obj_set_width(status_title_label_, LV_PCT(100));
+    lv_label_set_long_mode(status_title_label_, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_font(status_title_label_, &globy_font_vi_14, 0);
+    lv_obj_set_style_text_color(status_title_label_, lv_color_hex(ui_pal.text_primary), 0);
+
+    status_sub_label_ = lv_label_create(status_text_col);
+    lv_obj_set_width(status_sub_label_, LV_PCT(100));
+    lv_label_set_long_mode(status_sub_label_, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_font(status_sub_label_, &globy_font_vi_14, 0);
+    lv_obj_set_style_text_color(status_sub_label_, lv_color_hex(ui_pal.text_secondary), 0);
 
     hint_label_ = lv_label_create(overlay_);
-    lv_obj_set_width(hint_label_, w - 48);
-    lv_obj_set_style_text_font(hint_label_, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(hint_label_, lv_color_hex(ui_pal.is_dark ? 0x7C97BC : ui_pal.text_secondary), 0);
+    lv_obj_set_width(hint_label_, w - 44);
+    lv_label_set_long_mode(hint_label_, LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_font(hint_label_, &globy_font_vi_14, 0);
+    lv_obj_set_style_text_color(hint_label_, lv_color_hex(ui_pal.text_secondary), 0);
     lv_obj_set_style_text_align(hint_label_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(hint_label_, LV_ALIGN_BOTTOM_MID, 0, -28);
+    lv_obj_align(hint_label_, LV_ALIGN_BOTTOM_MID, 0, -30);
 
     lv_obj_move_foreground(overlay_);
     host_->UnlockDisplay();
@@ -1692,25 +2025,28 @@ void GlobyLearn::CreateUi() {
 void GlobyLearn::DestroyUi() {
     if (!overlay_ || !host_) return;
     if (host_->LockDisplay(2000)) {
-        if (pulse_timer_) {
-            lv_timer_delete(pulse_timer_);
-            pulse_timer_ = nullptr;
+        if (status_icon_label_) {
+            lv_anim_delete(status_icon_label_, nullptr);
         }
+        icon_anim_active_ = false;
         lv_obj_delete(overlay_);
         overlay_ = nullptr;
         header_label_ = nullptr;
         badge_label_ = nullptr;
-        card_ = nullptr;
-        icon_circle_ = nullptr;
-        hero_icon_label_ = nullptr;
-        scroll_box_ = nullptr;
+        progress_bar_ = nullptr;
+        intro_progress_label_ = nullptr;
+        content_box_ = nullptr;
+        intro_star_icon_ = nullptr;
+        profile_stars_row_ = nullptr;
+        profile_star_icon_ = nullptr;
+        profile_stars_label_ = nullptr;
         main_title_label_ = nullptr;
         ipa_label_ = nullptr;
         sub_label_ = nullptr;
-        body_label_ = nullptr;
-        stt_label_ = nullptr;
-        status_pill_ = nullptr;
-        status_pill_label_ = nullptr;
+        status_card_ = nullptr;
+        status_icon_label_ = nullptr;
+        status_title_label_ = nullptr;
+        status_sub_label_ = nullptr;
         hint_label_ = nullptr;
         link_qr_canvas_ = nullptr;
         link_qr_rendered_url_.clear();
@@ -1735,13 +2071,13 @@ void GlobyLearn::RenderEmbeddedQrLocked(const std::string& url) {
     cfg.display_func = [](esp_qrcode_handle_t qrcode) {
         if (!s_qr_self || !s_qr_self->link_qr_canvas_) return;
         auto* canvas = s_qr_self->link_qr_canvas_;
-        const int sz = 132;
+        const int sz = 84;
         lv_canvas_fill_bg(canvas, lv_color_white(), LV_OPA_COVER);
         lv_layer_t layer;
         lv_canvas_init_layer(canvas, &layer);
 
         int qr_sz = esp_qrcode_get_size(qrcode);
-        int px = (sz - 12) / qr_sz;
+        int px = (sz - 6) / qr_sz;
         if (px < 2) px = 2;
         int qr_px = qr_sz * px;
         int ox = (sz - qr_px) / 2;
@@ -1774,150 +2110,232 @@ void GlobyLearn::RenderUi() {
     if (!host_->LockDisplay(200)) return;
 
     std::lock_guard<std::mutex> lock(data_mutex_);
-    lv_obj_set_style_border_width(card_, 1, 0);
-    lv_obj_set_style_border_color(card_, lv_color_hex(0x2E4A75), 0);
-    lv_obj_set_style_bg_color(status_pill_, lv_color_hex(0x397CD0), 0);
-    lv_obj_set_style_text_color(status_pill_label_, lv_color_hex(0xFFFFFF), 0);
-    lv_obj_clear_flag(icon_circle_, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(status_pill_, LV_OBJ_FLAG_HIDDEN);
-    if (link_qr_canvas_) lv_obj_add_flag(link_qr_canvas_, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_style_pad_top(main_title_label_, 0, 0);
-    lv_obj_add_flag(ipa_label_, LV_OBJ_FLAG_HIDDEN);
-    const lv_label_long_mode_t want_mode =
-        (active_section_.load() == Section::Vocabulary && vocab_show_sentence_)
-            ? LV_LABEL_LONG_SCROLL_CIRCULAR
-            : LV_LABEL_LONG_DOT;
-    if (lv_label_get_long_mode(main_title_label_) != want_mode) {
-        lv_label_set_long_mode(main_title_label_, want_mode);
-    }
-    if (lv_label_get_long_mode(sub_label_) != want_mode) {
-        lv_label_set_long_mode(sub_label_, want_mode);
-    }
-    const Section cur_sec = active_section_.load();
-    if (has_last_score_ &&
-        (cur_sec == Section::Vocabulary || cur_sec == Section::Speaking ||
-         cur_sec == Section::Presentation || cur_sec == Section::Today)) {
-        char score_buf[40];
-        uint32_t score_col = 0xF87171;
-        if (last_score_ >= 85) {
-            snprintf(score_buf, sizeof(score_buf), "Score: %d/100 - Great!", last_score_);
-            score_col = 0x34D399;
-        } else if (last_score_ >= 60) {
-            snprintf(score_buf, sizeof(score_buf), "Score: %d/100 - Good!", last_score_);
-            score_col = 0xFBBF24;
-        } else {
-            snprintf(score_buf, sizeof(score_buf), "Score: %d/100 - Try Again", last_score_);
-            score_col = 0xF87171;
+    const int theme_id = host_->GetSettingsInt("idle_screen", "theme", 1);
+    const auto& ui_pal = globy::GetGlobyUiPalette(theme_id);
+    if (theme_id != cached_theme_id_) {
+        cached_theme_id_ = theme_id;
+        lv_obj_set_style_bg_color(overlay_, lv_color_hex(ui_pal.bg_top), 0);
+        lv_obj_set_style_text_color(header_label_, lv_color_hex(ui_pal.text_primary), 0);
+        lv_obj_set_style_text_color(badge_label_, lv_color_hex(ui_pal.text_secondary), 0);
+        lv_obj_set_style_bg_color(progress_bar_, lv_color_hex(ui_pal.card_bg), LV_PART_MAIN);
+        lv_obj_set_style_bg_color(progress_bar_, lv_color_hex(ui_pal.accent), LV_PART_INDICATOR);
+        lv_obj_set_style_text_color(main_title_label_, lv_color_hex(ui_pal.text_primary), 0);
+        if (profile_stars_label_) {
+            lv_obj_set_style_text_color(profile_stars_label_, lv_color_hex(ui_pal.text_primary), 0);
         }
-        lv_label_set_text(stt_label_, score_buf);
-        lv_obj_set_style_text_color(stt_label_, lv_color_hex(score_col), 0);
-        lv_obj_clear_flag(stt_label_, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_add_flag(stt_label_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_text_color(ipa_label_, lv_color_hex(ui_pal.accent), 0);
+        lv_obj_set_style_text_color(sub_label_, lv_color_hex(ui_pal.text_secondary), 0);
+        if (intro_progress_label_) {
+            lv_obj_set_style_text_color(intro_progress_label_, lv_color_hex(ui_pal.text_secondary), 0);
+        }
+        lv_obj_set_style_text_color(hint_label_, lv_color_hex(ui_pal.text_secondary), 0);
     }
 
-    char badge[32];
-    snprintf(badge, sizeof(badge), "%s  %d*", today_.level.c_str(), today_.stars);
-    lv_label_set_text(badge_label_, badge);
+    auto set_main_content = [&](const std::string& title_txt, const std::string& sub_txt, const std::string& ipa_txt = "") {
+        const size_t chars = globy::Utf8CharLen(title_txt);
+        bool is_ascii = true;
+        for (unsigned char c : title_txt) {
+            if (c >= 0x80) {
+                is_ascii = false;
+                break;
+            }
+        }
+        const lv_font_t* chosen_font = &globy_font_vi_14;
+#if LV_FONT_MONTSERRAT_28
+        if (chars <= 14 && is_ascii) {
+            chosen_font = &lv_font_montserrat_28;
+        } else
+#endif
+        if (chars <= 42) {
+            chosen_font = &globy_font_vi_20;
+        }
+        lv_obj_set_style_text_font(main_title_label_, chosen_font, 0);
+        lv_label_set_text(main_title_label_, title_txt.c_str());
+        if (!ipa_txt.empty()) {
+            lv_label_set_text(ipa_label_, ipa_txt.c_str());
+            lv_obj_clear_flag(ipa_label_, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(ipa_label_, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (!sub_txt.empty()) {
+            lv_label_set_text(sub_label_, sub_txt.c_str());
+            lv_obj_clear_flag(sub_label_, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(sub_label_, LV_OBJ_FLAG_HIDDEN);
+        }
+    };
+
+    auto set_status_card = [&](const char* icon, uint32_t icon_col, uint32_t bg_col,
+                               uint32_t border_col,
+                               const char* title, uint32_t title_col,
+                               const char* sub, uint32_t sub_col,
+                               bool pulse_icon = false) {
+        lv_obj_clear_flag(status_card_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_color(status_card_, lv_color_hex(bg_col), 0);
+        lv_obj_set_style_border_color(status_card_, lv_color_hex(border_col), 0);
+        lv_obj_set_style_text_color(status_icon_label_, lv_color_hex(icon_col), 0);
+        lv_label_set_text(status_icon_label_, icon);
+        lv_obj_set_style_text_color(status_title_label_, lv_color_hex(title_col), 0);
+        lv_label_set_text(status_title_label_, title);
+        lv_obj_set_style_text_color(status_sub_label_, lv_color_hex(sub_col), 0);
+        lv_label_set_text(status_sub_label_, sub);
+        if (pulse_icon) {
+            if (!icon_anim_active_) {
+                lv_anim_t a;
+                lv_anim_init(&a);
+                lv_anim_set_var(&a, status_icon_label_);
+                lv_anim_set_values(&a, 300, 384);
+                lv_anim_set_duration(&a, 520);
+                lv_anim_set_playback_duration(&a, 520);
+                lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+                lv_anim_set_path_cb(&a, lv_anim_path_ease_in_out);
+                lv_anim_set_exec_cb(&a, [](void* obj, int32_t v) {
+                    lv_obj_set_style_transform_scale(static_cast<lv_obj_t*>(obj), static_cast<uint16_t>(v), 0);
+                });
+                lv_anim_start(&a);
+                icon_anim_active_ = true;
+            }
+        } else {
+            if (icon_anim_active_) {
+                lv_anim_delete(status_icon_label_, nullptr);
+                icon_anim_active_ = false;
+            }
+            lv_obj_set_style_transform_scale(status_icon_label_, 320, 0);
+        }
+    };
+
+    if (link_qr_canvas_) lv_obj_add_flag(link_qr_canvas_, LV_OBJ_FLAG_HIDDEN);
+    if (intro_progress_label_) lv_obj_add_flag(intro_progress_label_, LV_OBJ_FLAG_HIDDEN);
+    if (intro_star_icon_) lv_obj_add_flag(intro_star_icon_, LV_OBJ_FLAG_HIDDEN);
+    if (profile_stars_row_) lv_obj_add_flag(profile_stars_row_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ipa_label_, LV_OBJ_FLAG_HIDDEN);
+    {
+        const int w = lv_obj_get_width(overlay_);
+        const int h = lv_obj_get_height(overlay_);
+        lv_obj_set_size(content_box_, w - 40, std::max(100, h - 168));
+        lv_obj_align(content_box_, LV_ALIGN_TOP_MID, 0, 48);
+    }
+    lv_label_set_long_mode(main_title_label_, LV_LABEL_LONG_WRAP);
+
+    int progress_val = 0;
+    auto render_lesson_intro = [&](const char* hdr_title) {
+        lv_label_set_text(header_label_, hdr_title);
+        char badge[28];
+        snprintf(badge, sizeof(badge), "%s-W%d-S%d", today_.level.c_str(), today_.week, today_.session);
+        lv_label_set_text(badge_label_, badge);
+        const int tot = std::max(1, today_.level_total);
+        const int done = std::clamp(today_.level_completed, 0, tot);
+        const int left = std::max(0, tot - done);
+        progress_val = (done * 1000) / tot;
+        if (intro_progress_label_) {
+            char sub_buf[64];
+            snprintf(sub_buf, sizeof(sub_buf),
+                     globy::Tr("Done %d/%d  •  %d left", "Đã học %d/%d  •  Còn %d bài"),
+                     done, tot, left);
+            lv_label_set_text(intro_progress_label_, sub_buf);
+            lv_obj_clear_flag(intro_progress_label_, LV_OBJ_FLAG_HIDDEN);
+        }
+        const int w = lv_obj_get_width(overlay_);
+        const int h = lv_obj_get_height(overlay_);
+        lv_obj_set_size(content_box_, w - 40, std::max(84, h - 190));
+        lv_obj_align(content_box_, LV_ALIGN_TOP_MID, 0, 70);
+        if (intro_star_icon_) lv_obj_clear_flag(intro_star_icon_, LV_OBJ_FLAG_HIDDEN);
+        const std::string title_str = today_.loaded
+            ? today_.lesson_title
+            : std::string(globy::Tr("Syncing lesson...", "Đang tải bài..."));
+        set_main_content(title_str, "");
+        lv_obj_set_style_text_font(main_title_label_, &globy_font_vi_20, 0);
+        lv_label_set_long_mode(main_title_label_,
+            (globy::Utf8CharLen(title_str) > 20) ? LV_LABEL_LONG_SCROLL_CIRCULAR : LV_LABEL_LONG_WRAP);
+        lv_label_set_text(hint_label_, globy::Tr("Vol: Change • Hold: Exit", "Vol: Đổi bài • Giữ: Thoát"));
+    };
+
+    const char* default_hint = globy::Tr("Prev/Next • Hold: Exit", "Trước/Sau • Giữ: Thoát");
+    lv_label_set_text(hint_label_, default_hint);
 
     switch (active_section_) {
         case Section::Today: {
-            lv_label_set_text(header_label_, "Today");
-            lv_obj_set_style_bg_color(icon_circle_, lv_color_hex(0x234B82), 0);
-            lv_obj_set_style_text_color(hero_icon_label_, lv_color_hex(0x60A5FA), 0);
-            lv_label_set_text(hero_icon_label_, MATERIAL_SYMBOLS_MIC);
-            lv_label_set_text(main_title_label_, today_.lesson_title.c_str());
-            std::string sub = today_.student_name + "  -  W" +
-                              std::to_string(today_.week) + " S" + std::to_string(today_.session);
-            lv_label_set_text(sub_label_, sub.c_str());
-            lv_label_set_text(status_pill_label_, IsLinked() ? "PWR: Start" : "PWR: Link");
-            lv_label_set_text(hint_label_, "Vol:Switch  Hold+:Exit");
+            lv_label_set_text(header_label_, globy::Tr("Today", "Hôm nay"));
+            char badge[24];
+            snprintf(badge, sizeof(badge), "W%d S%d", today_.week, today_.session);
+            lv_label_set_text(badge_label_, badge);
+            progress_val = 1000;
+            set_main_content(today_.lesson_title, today_.student_name + "  •  " + today_.level);
             break;
         }
         case Section::Vocabulary: {
-            lv_label_set_text(header_label_, vocab_show_sentence_ ? "Sentence" : "Vocab");
+            if (in_lesson_intro_) {
+                render_lesson_intro(globy::Tr("Vocabulary", "Từ vựng"));
+                break;
+            }
+            lv_label_set_text(header_label_, vocab_show_sentence_ ? globy::Tr("Sentence", "Mẫu câu") : globy::Tr("Vocabulary", "Từ vựng"));
             if (IsLinked() && !vocab_loaded_) {
-                lv_label_set_text(badge_label_, "Sync");
-                lv_obj_set_style_bg_color(icon_circle_, lv_color_hex(0x234B82), 0);
-                lv_obj_set_style_text_color(hero_icon_label_, lv_color_hex(0x60A5FA), 0);
-                lv_label_set_text(hero_icon_label_, MATERIAL_SYMBOLS_REFRESH);
-                lv_label_set_text(main_title_label_, "Loading...");
-                lv_label_set_text(sub_label_, "Syncing vocab...");
-                lv_label_set_text(status_pill_label_, "Syncing...");
-                lv_obj_set_style_bg_color(status_pill_, lv_color_hex(0xB45309), 0);
+                lv_label_set_text(badge_label_, globy::Tr("Sync", "Đồng bộ"));
+                progress_val = 150;
+                set_main_content(globy::Tr("Loading...", "Đang tải..."), globy::Tr("Syncing vocabulary...", "Đang đồng bộ từ vựng..."));
             } else if (!vocab_list_.empty()) {
                 const int n = static_cast<int>(vocab_list_.size());
                 const int idx = vocab_index_ % n;
                 const auto& v = vocab_list_[idx];
-                char hdr[24];
-                snprintf(hdr, sizeof(hdr), "%d / %d", idx + 1, n);
+                char hdr[20];
+                snprintf(hdr, sizeof(hdr), "%02d/%02d", idx + 1, n);
                 lv_label_set_text(badge_label_, hdr);
-                lv_obj_set_style_bg_color(icon_circle_,
-                    lv_color_hex(v.needs_review ? 0x4A3714 : 0x164234), 0);
-                lv_obj_set_style_text_color(hero_icon_label_,
-                    lv_color_hex(v.needs_review ? 0xFBBF24 : 0x34D399), 0);
-                lv_label_set_text(hero_icon_label_,
-                    v.needs_review ? MATERIAL_SYMBOLS_REFRESH : MATERIAL_SYMBOLS_CHECK_CIRCLE);
+                progress_val = ((idx + 1) * 1000) / n;
                 if (vocab_show_sentence_) {
-                    lv_label_set_text(main_title_label_, v.example.c_str());
-                    lv_label_set_text(sub_label_,
-                        v.example_translation.empty() ? v.meaning.c_str() : v.example_translation.c_str());
+                    const std::string& tr = v.example_translation.empty() ? v.meaning : v.example_translation;
+                    set_main_content(v.example, tr);
                 } else {
-                    lv_label_set_text(main_title_label_, v.word.c_str());
-                    if (!v.ipa.empty()) {
-                        lv_label_set_text(ipa_label_, v.ipa.c_str());
-                        lv_obj_clear_flag(ipa_label_, LV_OBJ_FLAG_HIDDEN);
-                    }
-                    lv_label_set_text(sub_label_, v.meaning.c_str());
+                    set_main_content(v.word, v.meaning, v.ipa);
                 }
-                lv_label_set_text(status_pill_label_,
-                    vocab_show_sentence_ ? "PWR: Practice" : (v.needs_review ? "Review • PWR" : "PWR: Practice"));
-                lv_obj_set_style_bg_color(status_pill_,
-                    lv_color_hex(v.needs_review ? 0xB45309 : 0x15803D), 0);
             } else {
-                lv_label_set_text(badge_label_, "0 / 0");
-                lv_obj_set_style_bg_color(icon_circle_, lv_color_hex(0x234B82), 0);
-                lv_obj_set_style_text_color(hero_icon_label_, lv_color_hex(0x60A5FA), 0);
-                lv_label_set_text(hero_icon_label_, MATERIAL_SYMBOLS_REFRESH);
-                lv_label_set_text(main_title_label_, "No words yet");
-                lv_label_set_text(sub_label_, "Check web lesson");
-                lv_label_set_text(status_pill_label_, "PWR: Sync");
-                lv_obj_set_style_bg_color(status_pill_, lv_color_hex(0xB45309), 0);
+                lv_label_set_text(badge_label_, "00/00");
+                progress_val = 0;
+                set_main_content(globy::Tr("No words yet", "Chưa có từ mới"), globy::Tr("Check web lesson", "Kiểm tra bài học web"));
             }
-            lv_label_set_text(hint_label_, "Vol:Word  Hold+:Exit");
             break;
         }
         case Section::Speaking: {
-            lv_label_set_text(header_label_, "Speaking");
-            lv_obj_set_style_bg_color(icon_circle_, lv_color_hex(0x234B82), 0);
-            lv_obj_set_style_text_color(hero_icon_label_, lv_color_hex(0x60A5FA), 0);
-            lv_label_set_text(hero_icon_label_, MATERIAL_SYMBOLS_MIC);
-            lv_label_set_text(main_title_label_, lesson_speaking_.title.c_str());
-            lv_label_set_text(sub_label_, "Q&A Practice");
-            lv_label_set_text(status_pill_label_, "PWR: Start");
-            lv_label_set_text(hint_label_, "Vol:Switch  Hold+:Exit");
+            if (in_lesson_intro_) {
+                render_lesson_intro(globy::Tr("Speaking", "Luyện nói"));
+                break;
+            }
+            lv_label_set_text(header_label_, globy::Tr("Speaking", "Luyện nói"));
+            const int total_q = std::max(1, static_cast<int>(lesson_speaking_.questions.size()));
+            const int q_idx = speaking_slide_ % total_q;
+            char hdr[20];
+            snprintf(hdr, sizeof(hdr), "%02d/%02d", q_idx + 1, total_q);
+            lv_label_set_text(badge_label_, hdr);
+            progress_val = ((q_idx + 1) * 1000) / total_q;
+            const std::string main_txt = lesson_speaking_.questions.empty()
+                ? lesson_speaking_.title
+                : lesson_speaking_.questions[q_idx];
+            set_main_content(main_txt, lesson_speaking_.title);
             break;
         }
         case Section::Presentation: {
-            lv_label_set_text(header_label_, "Present");
-            lv_obj_set_style_bg_color(icon_circle_, lv_color_hex(0x2E2459), 0);
-            lv_obj_set_style_text_color(hero_icon_label_, lv_color_hex(0xA78BFA), 0);
-            lv_label_set_text(hero_icon_label_, MATERIAL_SYMBOLS_MIC);
-            lv_label_set_text(main_title_label_, speaking_.title.c_str());
-            lv_label_set_text(sub_label_, "Mini Speech (+20*)");
-            lv_label_set_text(status_pill_label_, "PWR: Start");
-            lv_label_set_text(hint_label_, "Vol:Switch  Hold+:Exit");
+            if (in_lesson_intro_) {
+                render_lesson_intro(globy::Tr("Present", "Thuyết trình"));
+                break;
+            }
+            lv_label_set_text(header_label_, globy::Tr("Present", "Thuyết trình"));
+            const int total_s = std::max(1, 1 + static_cast<int>(speaking_.key_points.size()));
+            const int s_idx = speaking_slide_ % total_s;
+            char hdr[20];
+            snprintf(hdr, sizeof(hdr), "%02d/%02d", s_idx + 1, total_s);
+            lv_label_set_text(badge_label_, hdr);
+            progress_val = ((s_idx + 1) * 1000) / total_s;
+            if (s_idx == 0 || speaking_.key_points.empty()) {
+                set_main_content(speaking_.title, globy::Tr("Mini Speech (+20 Stars)", "Bài nói ngắn (+20 Sao)"));
+            } else {
+                set_main_content(speaking_.key_points[s_idx - 1], speaking_.title);
+            }
             break;
         }
         case Section::Listening: {
-            lv_label_set_text(header_label_, "Listen");
-            lv_obj_set_style_bg_color(icon_circle_, lv_color_hex(0x1E4652), 0);
-            lv_obj_set_style_text_color(hero_icon_label_, lv_color_hex(0x34D399), 0);
-            lv_label_set_text(hero_icon_label_, MATERIAL_SYMBOLS_HEADPHONES);
-            lv_label_set_text(main_title_label_, listening_.title.c_str());
-            lv_label_set_text(sub_label_, "Listen & Answer");
-            lv_label_set_text(status_pill_label_, "PWR: Listen");
-            lv_label_set_text(hint_label_, "Vol:Switch  Hold+:Exit");
+            lv_label_set_text(header_label_, globy::Tr("Listen", "Luyện nghe"));
+            lv_label_set_text(badge_label_, "01/01");
+            progress_val = 1000;
+            set_main_content(listening_.title, globy::Tr("Listen & Answer", "Nghe & Trả lời"));
             break;
         }
         case Section::Rewards:
@@ -1929,60 +2347,64 @@ void GlobyLearn::RenderUi() {
             char pbuf[12];
             snprintf(pbuf, sizeof(pbuf), "%d/3", page + 1);
             lv_label_set_text(badge_label_, pbuf);
+            progress_val = ((page + 1) * 1000) / 3;
 
             if (page == 0) {
-                lv_label_set_text(header_label_, "Profile");
-                lv_obj_set_style_bg_color(icon_circle_, lv_color_hex(0x4A3714), 0);
-                lv_obj_set_style_text_color(hero_icon_label_, lv_color_hex(0xFBBF24), 0);
-                lv_label_set_text(hero_icon_label_, MATERIAL_SYMBOLS_STAR);
+                lv_label_set_text(header_label_, globy::Tr("Profile", "Hồ sơ"));
                 if (IsLinked()) {
-                    std::string stars_big = std::to_string(today_.stars) + " Stars";
-                    lv_label_set_text(main_title_label_, stars_big.c_str());
-                    std::string sub = today_.student_name + "  (" + today_.level + ")";
-                    lv_label_set_text(sub_label_, sub.c_str());
-                    lv_label_set_text(status_pill_label_, "PWR: Sync");
+                    if (profile_stars_row_ && profile_stars_label_) {
+                        std::string stars_big = std::to_string(today_.stars) + globy::Tr(" Stars", " Sao");
+                        lv_label_set_text(profile_stars_label_, stars_big.c_str());
+                        lv_obj_clear_flag(profile_stars_row_, LV_OBJ_FLAG_HIDDEN);
+                    }
+                    char done_buf[48];
+                    snprintf(done_buf, sizeof(done_buf), globy::Tr("Completed: %d/%d", "Đã học: %d/%d"),
+                             today_.level_completed, std::max(1, today_.level_total));
+                    std::string sub = today_.student_name + "  •  " + today_.level;
+                    set_main_content(sub, done_buf);
+                    lv_obj_set_style_text_font(main_title_label_, &globy_font_vi_14, 0);
+                    set_status_card(MATERIAL_SYMBOLS_REFRESH, ui_pal.accent, ui_pal.card_sel_bg, ui_pal.card_border,
+                                    globy::Tr("Sync profile", "Đồng bộ hồ sơ"), ui_pal.text_primary,
+                                    globy::Tr("Press PWR to sync", "Nhấn PWR để cập nhật"), ui_pal.text_secondary);
                 } else {
-                    lv_label_set_text(main_title_label_, "Not Linked");
-                    lv_label_set_text(sub_label_, "Swipe to Page 2 to Link");
-                    lv_label_set_text(status_pill_label_, "PWR: Link Now");
+                    set_main_content(globy::Tr("Not Linked", "Chưa liên kết"),
+                                     globy::Tr("Go to Page 2 to Link", "Sang trang 2 để liên kết"));
+                    set_status_card(MATERIAL_SYMBOLS_LINK, ui_pal.accent, ui_pal.card_sel_bg, ui_pal.card_border,
+                                    globy::Tr("Link account", "Liên kết tài khoản"), ui_pal.text_primary,
+                                    globy::Tr("Press PWR to open QR", "Nhấn PWR để mở QR"), ui_pal.text_secondary);
                 }
-                lv_label_set_text(hint_label_, "Vol:Page  Hold+:Exit");
             } else if (page == 1) {
-                lv_label_set_text(header_label_, "Link");
-                lv_obj_add_flag(icon_circle_, LV_OBJ_FLAG_HIDDEN);
-                lv_obj_add_flag(status_pill_, LV_OBJ_FLAG_HIDDEN);
+                lv_label_set_text(header_label_, globy::Tr("Link", "Liên kết"));
                 RenderEmbeddedQrLocked(pair_qr_url_);
                 if (link_qr_canvas_) lv_obj_clear_flag(link_qr_canvas_, LV_OBJ_FLAG_HIDDEN);
-                lv_obj_set_style_pad_top(main_title_label_, 8, 0);
-                std::string pin_txt = "Code: " + pair_code_;
-                lv_label_set_text(main_title_label_, pin_txt.c_str());
-                std::string sub_txt = IsLinked() ? ("Linked: " + today_.student_name) : "learn.globy.tech";
-                lv_label_set_text(sub_label_, sub_txt.c_str());
-                lv_label_set_text(hint_label_, "Vol:Page  PWR:Zoom QR");
+                std::string pin_txt = std::string(globy::Tr("Code: ", "Mã: ")) + pair_code_;
+                set_main_content(pin_txt, "");
+                lv_obj_set_style_text_font(main_title_label_, &globy_font_vi_20, 0);
+                set_status_card(MATERIAL_SYMBOLS_PHOTO_CAMERA, ui_pal.accent, ui_pal.card_sel_bg, ui_pal.card_border,
+                                globy::Tr("Scan to link", "Quét để liên kết"), ui_pal.text_primary,
+                                IsLinked() ? (std::string(globy::Tr("Linked: ", "Đã nối: ")) + today_.student_name).c_str()
+                                           : globy::Tr("Press PWR to zoom QR", "Nhấn PWR để phóng QR"),
+                                ui_pal.text_secondary);
             } else {
-                lv_label_set_text(header_label_, "Disconnect");
-                lv_obj_set_style_bg_color(icon_circle_, lv_color_hex(0x451A1A), 0);
-                lv_obj_set_style_text_color(hero_icon_label_, lv_color_hex(0xF87171), 0);
-                lv_label_set_text(hero_icon_label_, MATERIAL_SYMBOLS_CLOSE);
+                lv_label_set_text(header_label_, globy::Tr("Disconnect", "Ngắt kết nối"));
+                const uint32_t err_bg = ui_pal.is_dark ? 0x451A1A : 0xFEE2E2;
+                const uint32_t err_fg = ui_pal.is_dark ? 0xF87171 : 0xDC2626;
                 if (!IsLinked()) {
-                    lv_label_set_text(main_title_label_, "Not Linked");
-                    lv_label_set_text(sub_label_, "No active account");
-                    lv_obj_add_flag(status_pill_, LV_OBJ_FLAG_HIDDEN);
-                    lv_label_set_text(hint_label_, "Vol:Page  Hold+:Exit");
+                    set_main_content(globy::Tr("Not Linked", "Chưa liên kết"), globy::Tr("No active account", "Chưa có tài khoản"));
+                    set_status_card(MATERIAL_SYMBOLS_INFO, ui_pal.text_secondary, ui_pal.card_sel_bg, ui_pal.card_border,
+                                    globy::Tr("No account", "Chưa kết nối"), ui_pal.text_primary,
+                                    globy::Tr("Page 2 to link", "Sang trang 2 để nối"), ui_pal.text_secondary);
                 } else if (!disconnect_confirm_) {
-                    lv_label_set_text(main_title_label_, today_.student_name.c_str());
-                    lv_label_set_text(sub_label_, "Unlink this speaker?");
-                    lv_obj_set_style_bg_color(status_pill_, lv_color_hex(0xB91C1C), 0);
-                    lv_label_set_text(status_pill_label_, "PWR: Disconnect");
-                    lv_label_set_text(hint_label_, "Vol:Page  Hold+:Exit");
+                    set_main_content(today_.student_name, globy::Tr("Unlink this speaker?", "Hủy liên kết loa này?"));
+                    set_status_card(MATERIAL_SYMBOLS_WARNING, err_fg, err_bg, err_fg,
+                                    globy::Tr("Disconnect", "Ngắt kết nối"), err_fg,
+                                    globy::Tr("Press PWR to unlink", "Nhấn PWR để ngắt"), ui_pal.text_secondary);
                 } else {
-                    lv_obj_set_style_border_width(card_, 2, 0);
-                    lv_obj_set_style_border_color(card_, lv_color_hex(0xEF4444), 0);
-                    lv_label_set_text(main_title_label_, "Confirm Unlink?");
-                    lv_label_set_text(sub_label_, "Local data will clear");
-                    lv_obj_set_style_bg_color(status_pill_, lv_color_hex(0xDC2626), 0);
-                    lv_label_set_text(status_pill_label_, "PWR: Yes, Unlink");
-                    lv_label_set_text(hint_label_, "Vol:Cancel  PWR:Confirm");
+                    set_main_content(globy::Tr("Confirm Unlink?", "Xác nhận hủy?"),
+                                     globy::Tr("Local data will clear", "Dữ liệu cục bộ sẽ xóa"));
+                    set_status_card(MATERIAL_SYMBOLS_CLOSE, err_fg, err_bg, err_fg,
+                                    globy::Tr("Yes, unlink", "Đồng ý hủy"), err_fg,
+                                    globy::Tr("PWR: Confirm  •  Vol: Cancel", "PWR: Xác nhận  •  Vol: Hủy"), ui_pal.text_secondary);
                 }
             }
             break;
@@ -1991,72 +2413,66 @@ void GlobyLearn::RenderUi() {
             break;
     }
 
-    // Live turn indicator for Hear + See + Read practice
+    lv_bar_set_value(progress_bar_, std::clamp(progress_val, 0, 1000), LV_ANIM_OFF);
+
     const Section sec = active_section_.load();
     if (sec == Section::Vocabulary || sec == Section::Speaking ||
-        sec == Section::Presentation || sec == Section::Today) {
+        sec == Section::Presentation || sec == Section::Today || sec == Section::Listening) {
         const int st = device_state_.load();
-        if (st == 4) { // kDeviceStateConnecting
-            lv_obj_set_style_bg_color(status_pill_, lv_color_hex(0xD97706), 0);
-            lv_label_set_text(status_pill_label_, "Connecting AI...");
-        } else if (st == 5) { // kDeviceStateListening -> Student's turn!
-            lv_obj_set_style_border_width(card_, 2, 0);
-            lv_obj_set_style_border_color(card_, lv_color_hex(0x10B981), 0);
-            lv_obj_set_style_bg_color(icon_circle_, lv_color_hex(0x065F46), 0);
-            lv_obj_set_style_text_color(hero_icon_label_, lv_color_hex(0x34D399), 0);
-            lv_label_set_text(hero_icon_label_, MATERIAL_SYMBOLS_MIC);
-            lv_obj_set_style_bg_color(status_pill_, lv_color_hex(0x059669), 0);
-            lv_label_set_text(status_pill_label_, "* Your Turn! Speak");
-            if (!pulse_timer_) {
-                pulse_on_ = false;
-                pulse_timer_ = lv_timer_create(&GlobyLearn::PulseTimerCb, 500, this);
+        if (in_lesson_intro_ &&
+            (sec == Section::Vocabulary || sec == Section::Speaking || sec == Section::Presentation)) {
+            set_status_card(MATERIAL_SYMBOLS_PLAY_ARROW, ui_pal.accent, ui_pal.card_bg, ui_pal.accent,
+                            globy::Tr("Ready to start", "Sẵn sàng học"), ui_pal.text_primary,
+                            globy::Tr("Press OK to learn", "Nhấn OK để vào bài"), ui_pal.accent, false);
+        } else if (st == 4 || (awaiting_score_ && !has_last_score_)) { // Processing / AI Checking
+            set_status_card(MATERIAL_SYMBOLS_CHECK_CIRCLE, ui_pal.accent, ui_pal.card_sel_bg, ui_pal.card_border,
+                            globy::Tr("AI Checking...", "AI đang chấm..."), ui_pal.text_primary,
+                            globy::Tr("Grading answer...", "Đang đánh giá..."), ui_pal.text_secondary, false);
+        } else if (has_last_score_) {
+            char score_title[24];
+            snprintf(score_title, sizeof(score_title), "%d/100", last_score_);
+            const char* prompt_sub = (st == 5)
+                ? globy::Tr("Repeat or next?", "Lặp lại hay từ mới?")
+                : nullptr;
+            if (last_score_ >= 85) {
+                const uint32_t ok_bg = ui_pal.is_dark ? 0x14532D : 0xDCFCE7;
+                const uint32_t ok_fg = ui_pal.is_dark ? 0x4ADE80 : 0x15803D;
+                const uint32_t ok_bd = ui_pal.is_dark ? 0x22C55E : 0x16A34A;
+                set_status_card(MATERIAL_SYMBOLS_STAR, ok_fg, ok_bg, ok_bd,
+                                score_title, ok_fg,
+                                prompt_sub ? prompt_sub : globy::Tr("Great job!", "Tuyệt vời!"), ok_fg, false);
+            } else if (last_score_ >= 60) {
+                const uint32_t gd_bg = ui_pal.is_dark ? 0x14532D : 0xDCFCE7;
+                const uint32_t gd_fg = ui_pal.is_dark ? 0x4ADE80 : 0x15803D;
+                const uint32_t gd_bd = ui_pal.is_dark ? 0x22C55E : 0x16A34A;
+                set_status_card(MATERIAL_SYMBOLS_STAR, gd_fg, gd_bg, gd_bd,
+                                score_title, gd_fg,
+                                prompt_sub ? prompt_sub : globy::Tr("Good job!", "Làm tốt lắm!"), gd_fg, false);
+            } else {
+                const uint32_t rt_bg = ui_pal.is_dark ? 0x450A0A : 0xFEE2E2;
+                const uint32_t rt_fg = ui_pal.is_dark ? 0xFCA5A5 : 0xB91C1C;
+                const uint32_t rt_bd = ui_pal.is_dark ? 0xEF4444 : 0xDC2626;
+                set_status_card(MATERIAL_SYMBOLS_REFRESH, rt_fg, rt_bg, rt_bd,
+                                score_title, rt_fg,
+                                prompt_sub ? prompt_sub : globy::Tr("Try again!", "Thử lại nhé!"), rt_fg, false);
             }
-        } else if (st == 6) { // kDeviceStateSpeaking -> AI is speaking!
-            if (pulse_timer_) {
-                lv_timer_delete(pulse_timer_);
-                pulse_timer_ = nullptr;
-            }
-            lv_obj_set_style_bg_color(icon_circle_, lv_color_hex(0x1D4ED8), 0);
-            lv_obj_set_style_text_color(hero_icon_label_, lv_color_hex(0x93C5FD), 0);
-            lv_label_set_text(hero_icon_label_, MATERIAL_SYMBOLS_VOLUME_UP);
-            lv_obj_set_style_bg_color(status_pill_, lv_color_hex(0x2563EB), 0);
-            lv_label_set_text(status_pill_label_, "AI Speaking...");
+        } else if (st == 5) { // kDeviceStateListening -> Recording (Mic active, vivid amber)
+            const uint32_t mic_bg = ui_pal.is_dark ? 0x451A03 : 0xFFFBEB;
+            const uint32_t mic_fg = ui_pal.is_dark ? 0xFBBF24 : 0xD97706;
+            const uint32_t mic_bd = ui_pal.is_dark ? 0xF59E0B : 0xD97706;
+            const uint32_t mic_ti = ui_pal.is_dark ? 0xFEF3C7 : 0x78350F;
+            set_status_card(MATERIAL_SYMBOLS_MIC, mic_fg, mic_bg, mic_bd,
+                            globy::Tr("Your turn!", "Đến lượt bạn!"), mic_ti,
+                            globy::Tr("Listening...", "Đang nghe..."), mic_fg, true);
+        } else if (st == 6) { // kDeviceStateSpeaking -> AI speaking (Speaker active, theme-matched card + accent)
+            set_status_card(MATERIAL_SYMBOLS_VOLUME_UP, ui_pal.accent, ui_pal.card_bg, ui_pal.accent,
+                            globy::Tr("Listen carefully", "Nghe kỹ nhé"), ui_pal.text_primary,
+                            globy::Tr("AI speaking...", "AI đang nói..."), ui_pal.accent, true);
         } else {
-            if (pulse_timer_) {
-                lv_timer_delete(pulse_timer_);
-                pulse_timer_ = nullptr;
-            }
-            if (has_last_score_) {
-                char score_buf[40];
-                if (last_score_ >= 85) {
-                    snprintf(score_buf, sizeof(score_buf), "Score: %d/100 - Great!", last_score_);
-                    lv_obj_set_style_bg_color(icon_circle_, lv_color_hex(0x164234), 0);
-                    lv_obj_set_style_text_color(hero_icon_label_, lv_color_hex(0x34D399), 0);
-                    lv_label_set_text(hero_icon_label_, MATERIAL_SYMBOLS_STAR);
-                    lv_obj_set_style_bg_color(status_pill_, lv_color_hex(0x15803D), 0);
-                    lv_obj_set_style_border_color(card_, lv_color_hex(0x34D399), 0);
-                } else if (last_score_ >= 60) {
-                    snprintf(score_buf, sizeof(score_buf), "Score: %d/100 - Good!", last_score_);
-                    lv_obj_set_style_bg_color(icon_circle_, lv_color_hex(0x4A3714), 0);
-                    lv_obj_set_style_text_color(hero_icon_label_, lv_color_hex(0xFBBF24), 0);
-                    lv_label_set_text(hero_icon_label_, MATERIAL_SYMBOLS_CHECK_CIRCLE);
-                    lv_obj_set_style_bg_color(status_pill_, lv_color_hex(0xB45309), 0);
-                    lv_obj_set_style_border_color(card_, lv_color_hex(0xFBBF24), 0);
-                } else {
-                    snprintf(score_buf, sizeof(score_buf), "Score: %d/100 - Try Again", last_score_);
-                    lv_obj_set_style_bg_color(icon_circle_, lv_color_hex(0x4C1D24), 0);
-                    lv_obj_set_style_text_color(hero_icon_label_, lv_color_hex(0xF87171), 0);
-                    lv_label_set_text(hero_icon_label_, MATERIAL_SYMBOLS_REFRESH);
-                    lv_obj_set_style_bg_color(status_pill_, lv_color_hex(0xB91C1C), 0);
-                    lv_obj_set_style_border_color(card_, lv_color_hex(0xF87171), 0);
-                }
-                lv_obj_set_style_border_width(card_, 2, 0);
-                lv_label_set_text(status_pill_label_, score_buf);
-            }
+            set_status_card(MATERIAL_SYMBOLS_PLAY_ARROW, ui_pal.accent, ui_pal.card_bg, ui_pal.card_border,
+                            globy::Tr("Ready to learn", "Sẵn sàng học"), ui_pal.text_primary,
+                            globy::Tr("Press PWR to start", "Nhấn PWR để bắt đầu"), ui_pal.text_secondary, false);
         }
-    } else if (pulse_timer_) {
-        lv_timer_delete(pulse_timer_);
-        pulse_timer_ = nullptr;
     }
 
     host_->UnlockDisplay();

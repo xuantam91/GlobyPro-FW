@@ -615,19 +615,37 @@ void GlobyMcpTools::RegisterLearnTools(IGlobyHost* host) {
 
     host->RegisterMcpTool(
         "self.learn.open_section",
-        "Open a Learn section (vocabulary, speaking, presentation, focus, profile) or switch vocab word. Use section='next_vocab' when user says next, next word, next one, new word, continue, move on, or tiep theo / tu moi / chuyen tu.",
+        "Control Learn: next_vocab (when user says next/continue/ok/skip/tiep/tu moi), repeat (when user says again/repeat/retry/lai/doc lai/thu lai), prev_vocab (back/truoc), next_lesson, prev_lesson, end_session (stop/bye/exit/dung/thoat), or open vocabulary/speaking/presentation/focus/profile.",
         {
             {"section", GlobyMcpParam::Type::String, true, 0, 0, false, "profile", 0, false},
         },
         [host](const GlobyMcpArgs& args) -> std::string {
             std::string sec = ToLowerAscii(args.GetString("section", "profile"));
+            if (sec == "repeat" || sec == "again" || sec == "try_again" ||
+                sec == "retry" || sec == "repeat_vocab" || sec == "lai") {
+                return GlobyLearn::GetInstance().RepeatCurrent();
+            }
             if (sec == "next_vocab" || sec == "next_word" || sec == "next" ||
-                sec == "next_one" || sec == "new_word" || sec == "continue" || sec == "forward") {
+                sec == "next_one" || sec == "new_word" || sec == "continue" ||
+                sec == "forward" || sec == "ok" || sec == "skip" || sec == "tiep") {
                 return GlobyLearn::GetInstance().StepVocabulary(1);
             }
             if (sec == "prev_vocab" || sec == "prev_word" || sec == "prev" ||
                 sec == "previous" || sec == "back_word") {
                 return GlobyLearn::GetInstance().StepVocabulary(-1);
+            }
+            if (sec == "next_lesson") {
+                return GlobyLearn::GetInstance().StepLesson(1, true);
+            }
+            if (sec == "prev_lesson" || sec == "previous_lesson") {
+                return GlobyLearn::GetInstance().StepLesson(-1, true);
+            }
+            if (sec == "end_session" || sec == "exit" || sec == "stop" ||
+                sec == "quit" || sec == "close" || sec == "done") {
+                host->Schedule([]() {
+                    GlobyLearn::GetInstance().ExitSession();
+                });
+                return "{\"success\":true,\"section\":\"end_session\"}";
             }
             host->Schedule([sec]() {
                 if (sec == "focus") {
@@ -649,7 +667,7 @@ void GlobyMcpTools::RegisterLearnTools(IGlobyHost* host) {
 
     host->RegisterMcpTool(
         "self.learn.submit_vocab_result",
-        "Submit score (0-100), feedback comment, and needs_review flag for one practiced vocabulary word to GLOBY Learn.",
+        "MUST call immediately right after student speaks to submit score (0-100), brief comment, and show score on screen. Do NOT chat or ask follow-up questions before grading.",
         {
             {"word", GlobyMcpParam::Type::String, true, 0, 0, false, "", 0, false},
             {"score", GlobyMcpParam::Type::Integer, true, 0, 100, true, "", 85, false},
@@ -662,7 +680,9 @@ void GlobyMcpTools::RegisterLearnTools(IGlobyHost* host) {
                 args.GetInt("score", 85),
                 args.GetString("comment"),
                 args.GetBool("needs_review", false));
-            return ok ? "{\"success\":true}" : "{\"success\":false}";
+            return ok
+                ? "{\"success\":true,\"next_step\":\"BE BRIEF (max 2 short sentences). Say score out loud + 1 short tip, then ask ONLY: 'Again or next?' (or 'Next lesson or stop?' if last word).\"}"
+                : "{\"success\":false,\"error\":\"student_has_not_spoken_yet\",\"instruction\":\"Do NOT grade yet! Finish teaching, ask the student to speak, and WAIT for their reply first.\"}";
         });
 
     host->RegisterMcpTool(
@@ -684,7 +704,9 @@ void GlobyMcpTools::RegisterLearnTools(IGlobyHost* host) {
             bool ok = (mode == "presentation")
                 ? GlobyLearn::GetInstance().SubmitPresentationResult(lid, sc, cm, comp)
                 : GlobyLearn::GetInstance().SubmitSpeakingResult(lid, sc, cm, comp);
-            return ok ? "{\"success\":true}" : "{\"success\":false}";
+            return ok
+                ? "{\"success\":true,\"next_step\":\"BE BRIEF (max 2 short sentences). Say score out loud + 1 short comment, then ask ONLY: 'Again, next, or stop?'\"}"
+                : "{\"success\":false,\"error\":\"student_has_not_spoken_yet\",\"instruction\":\"Do NOT grade yet! Ask the student to speak and WAIT for their reply first.\"}";
         });
 }
 

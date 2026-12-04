@@ -59,7 +59,7 @@ void GlobyBridge::Initialize(IGlobyHost* host) {
                                 (music_->IsDownloading() && music_->GetPositionMs() == 0);
             info.title = music_->GetTitle();
             if (info.title.empty()) info.title = pending_media_title_;
-            info.sub_info = info.is_buffering ? "Loading..." : music_->GetArtist();
+            info.sub_info = info.is_buffering ? globy::Tr("Loading...", "Đang tải...") : music_->GetArtist();
             info.thumbnail_url = music_->GetThumbnailUrl();
             info.duration_ms = music_->GetDurationMs();
             info.position_ms = music_->GetPositionMs();
@@ -73,7 +73,7 @@ void GlobyBridge::Initialize(IGlobyHost* host) {
                                 !radio_->IsPlaying();
             info.title = radio_->GetCurrentStation();
             if (info.title.empty()) info.title = pending_media_title_;
-            info.sub_info = info.is_buffering ? "Loading..." : "LIVE";
+            info.sub_info = info.is_buffering ? globy::Tr("Loading...", "Đang tải...") : globy::Tr("LIVE", "TRỰC TIẾP");
         } else if (sd_music_ && (sd_music_->IsPlaying() ||
                    sd_music_->GetState() == Esp32SdMusic::PlayerState::Paused ||
                    sd_music_->GetState() == Esp32SdMusic::PlayerState::Preparing ||
@@ -87,7 +87,7 @@ void GlobyBridge::Initialize(IGlobyHost* host) {
             auto track = idx >= 0 ? sd_music_->GetTrackInfo(idx) : Esp32SdMusic::TrackInfo{};
             info.title = track.title.empty() ? track.name : track.title;
             if (info.title.empty()) info.title = pending_media_title_;
-            info.sub_info = info.is_buffering ? "Loading..." : track.artist;
+            info.sub_info = info.is_buffering ? globy::Tr("Loading...", "Đang tải...") : track.artist;
             auto prog = sd_music_->GetProgress();
             info.position_ms = prog.position_ms;
             info.duration_ms = prog.duration_ms;
@@ -219,7 +219,7 @@ void GlobyBridge::StartMediaLoadingVisualizer(MediaType type, const std::string&
     init_info.is_playing = true;
     init_info.is_buffering = true;
     init_info.title = title;
-    init_info.sub_info = "Loading...";
+    init_info.sub_info = globy::Tr("Loading...", "Đang tải...");
     switch (type) {
         case MediaType::Radio:
             init_info.source = music::SourceType::RADIO;
@@ -321,12 +321,12 @@ bool GlobyBridge::OnPowerClick() {
         if (menu_controller_ && !menu_controller_->IsMainMenuVisible()) {
             menu_controller_->ToggleMainMenu();
         }
-        if (host_) host_->ShowNotification("Menu");
+        if (host_) host_->ShowNotification(globy::Tr("Menu", "Trình đơn"));
         return true;
     }
     if (host_ && host_->IsDeviceIdle() && menu_controller_) {
         bool opened = menu_controller_->ToggleMainMenu();
-        host_->ShowNotification("Menu");
+        host_->ShowNotification(globy::Tr("Menu", "Trình đơn"));
         return opened || true;
     }
     if (menu_controller_) {
@@ -364,7 +364,7 @@ bool GlobyBridge::OnVolumeClick(int direction) {
     if (sd_music_ && (sd_music_->IsPlaying() ||
         sd_music_->GetState() == Esp32SdMusic::PlayerState::Paused)) {
         StartMediaLoadingVisualizer(MediaType::SdMusic, "");
-        if (host_) host_->ShowNotification(direction > 0 ? "Prev" : "Next");
+        if (host_) host_->ShowNotification(direction > 0 ? globy::Tr("Prev", "Bài trước") : globy::Tr("Next", "Bài tiếp"));
         bool ok = (direction > 0) ? sd_music_->Prev() : sd_music_->Next();
         if (!ok) {
             EndMediaLoading(true);
@@ -374,7 +374,7 @@ bool GlobyBridge::OnVolumeClick(int direction) {
     if (music_ && (music_->IsPlaying() || music_->IsDownloading())) {
         StartMediaLoadingVisualizer(MediaType::OnlineMusic, music_->GetTitle());
         if (host_) {
-            host_->ShowNotification(direction > 0 ? "Prev" : "Next");
+            host_->ShowNotification(direction > 0 ? globy::Tr("Prev", "Bài trước") : globy::Tr("Next", "Bài tiếp"));
             host_->Schedule([this, direction]() {
                 bool ok = (direction > 0) ? music_->PrevTrack() : music_->NextTrack();
                 if (!ok) {
@@ -387,7 +387,7 @@ bool GlobyBridge::OnVolumeClick(int direction) {
     if (radio_ && (radio_->IsPlaying() || radio_->IsDownloading())) {
         StartMediaLoadingVisualizer(MediaType::Radio, radio_->GetCurrentStation());
         if (host_) {
-            host_->ShowNotification(direction > 0 ? "Prev" : "Next");
+            host_->ShowNotification(direction > 0 ? globy::Tr("Prev", "Bài trước") : globy::Tr("Next", "Bài tiếp"));
             struct RadioSwitchCtx {
                 GlobyBridge* bridge;
                 Esp32Radio* radio;
@@ -435,7 +435,7 @@ bool GlobyBridge::OnVolumeLongPress(int direction) {
     if (!host_) return false;
     int vol = std::clamp(host_->GetVolume() + (direction > 0 ? 10 : -10), 0, 100);
     host_->SetVolume(vol);
-    host_->ShowNotification("Volume: " + std::to_string(vol) + "%");
+    host_->ShowNotification(std::string(globy::Tr("Volume: ", "Âm lượng: ")) + std::to_string(vol) + "%");
     return true;
 }
 

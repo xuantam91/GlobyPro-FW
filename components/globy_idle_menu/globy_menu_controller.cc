@@ -24,6 +24,9 @@ namespace globy {
 GlobyMenuController::GlobyMenuController(IGlobyHost* host) : host_(host) {}
 
 void GlobyMenuController::Initialize() {
+    if (host_) {
+        globy::SetVietnamese(host_->GetSettingsInt("idle_screen", "lang", 0) == 1);
+    }
     if (!idle_screen_) {
         idle_screen_ = std::make_unique<IdleScreen>(host_);
         idle_screen_->SetMainMenuSelectCallback([this](IdleScreen::MainMenuItem /*item*/) {
@@ -112,11 +115,11 @@ bool GlobyMenuController::RefreshMenuPickerDisplay() {
 
     if (picker_ctx_ == MenuPickerContext::VolumeAdjust && host_) {
         int vol_pct = std::clamp(host_->GetVolume(), 0, 100);
-        return idle_screen_->SetLevelAdjustPicker("Volume", MATERIAL_SYMBOLS_VOLUME_UP, vol_pct);
+        return idle_screen_->SetLevelAdjustPicker(globy::Tr("Volume", "Âm lượng"), MATERIAL_SYMBOLS_VOLUME_UP, vol_pct);
     }
     if (picker_ctx_ == MenuPickerContext::BrightnessAdjust && host_) {
         int bri_pct = std::clamp(host_->GetBrightness(), 0, 100);
-        return idle_screen_->SetLevelAdjustPicker("Brightness", MATERIAL_SYMBOLS_BRIGHTNESS_6, bri_pct);
+        return idle_screen_->SetLevelAdjustPicker(globy::Tr("Brightness", "Độ sáng"), MATERIAL_SYMBOLS_BRIGHTNESS_6, bri_pct);
     }
 
     constexpr int kPageSize = 5;
@@ -180,8 +183,7 @@ bool GlobyMenuController::RefreshMenuPickerDisplay() {
 
     // Use unified 3-card sliding picker for all menu lists (O(1) RAM)
     if (picker_ctx_ != MenuPickerContext::VolumeAdjust &&
-        picker_ctx_ != MenuPickerContext::BrightnessAdjust &&
-        picker_ctx_ != MenuPickerContext::DeviceInfo) {
+        picker_ctx_ != MenuPickerContext::BrightnessAdjust) {
         IdleScreen::CardMenuTheme theme;
         const char* default_icon = MATERIAL_SYMBOLS_STAR;
         switch (picker_ctx_) {
@@ -255,18 +257,68 @@ bool GlobyMenuController::RefreshMenuPickerDisplay() {
                     ic = kAiIcons[i % 9];
                 } else if (picker_ctx_ == MenuPickerContext::LearnPlayAction) {
                     ic = kLearnIcons[i % 4];
-                } else if (picker_ctx_ == MenuPickerContext::MusicRoot ||
-                           picker_ctx_ == MenuPickerContext::SdDirectory ||
+                } else if (picker_ctx_ == MenuPickerContext::MusicRoot) {
+                    ic = (mapped == 1) ? MATERIAL_SYMBOLS_SD_CARD : MATERIAL_SYMBOLS_MUSIC_NOTE;
+                } else if (picker_ctx_ == MenuPickerContext::SdDirectory ||
                            picker_ctx_ == MenuPickerContext::SdTrack ||
                            picker_ctx_ == MenuPickerContext::OnlinePlaylist ||
                            picker_ctx_ == MenuPickerContext::RadioStation) {
                     ic = kAudioIcons[i % 6];
+                } else if (picker_ctx_ == MenuPickerContext::SettingAction) {
+                    if (lbl == "AI Agent") ic = MATERIAL_SYMBOLS_ROBOT_2;
+                    else if (lbl == "Wi-Fi") ic = MATERIAL_SYMBOLS_WIFI;
+                    else if (lbl == "Appearance") ic = MATERIAL_SYMBOLS_BRIGHTNESS_6;
+                    else if (lbl == "Language") ic = MATERIAL_SYMBOLS_LANGUAGE;
+                    else if (lbl == "System") ic = MATERIAL_SYMBOLS_SETTINGS;
+                    else ic = kSettingIcons[i % 6];
+                } else if (picker_ctx_ == MenuPickerContext::SoundScreenAction) {
+                    if (lbl.rfind("Volume", 0) == 0) ic = MATERIAL_SYMBOLS_VOLUME_UP;
+                    else if (lbl.rfind("Brightness", 0) == 0) ic = MATERIAL_SYMBOLS_BRIGHTNESS_6;
+                    else if (lbl == "Theme") ic = MATERIAL_SYMBOLS_IMAGE;
+                    else if (lbl == "LCD Setting") ic = MATERIAL_SYMBOLS_SETTINGS;
+                    else ic = MATERIAL_SYMBOLS_BRIGHTNESS_6;
+                } else if (picker_ctx_ == MenuPickerContext::ThemeSettingAction) {
+                    ic = MATERIAL_SYMBOLS_IMAGE;
+                } else if (picker_ctx_ == MenuPickerContext::LanguageSettingAction) {
+                    ic = (lbl.rfind("* ", 0) == 0) ? MATERIAL_SYMBOLS_CHECK_CIRCLE : MATERIAL_SYMBOLS_LANGUAGE;
+                } else if (picker_ctx_ == MenuPickerContext::LcdSettingAction) {
+                    ic = MATERIAL_SYMBOLS_IMAGE;
+                } else if (picker_ctx_ == MenuPickerContext::SystemAction) {
+                    if (lbl == "Auto Update") ic = MATERIAL_SYMBOLS_CLOUD_DOWNLOAD;
+                    else if (lbl == "Power") ic = MATERIAL_SYMBOLS_POWER_SETTINGS_NEW;
+                    else if (lbl == "About speaker") ic = MATERIAL_SYMBOLS_INFO;
+                    else ic = MATERIAL_SYMBOLS_SD_CARD;
+                } else if (picker_ctx_ == MenuPickerContext::OtaSettingAction) {
+                    if (lbl.rfind("* ", 0) == 0) ic = MATERIAL_SYMBOLS_CHECK_CIRCLE;
+                    else if (lbl.find("Yes") != std::string::npos) ic = MATERIAL_SYMBOLS_CLOUD_DOWNLOAD;
+                    else ic = MATERIAL_SYMBOLS_CLOUD_OFF;
+                } else if (picker_ctx_ == MenuPickerContext::PowerAction) {
+                    if (lbl == "Restart") ic = MATERIAL_SYMBOLS_REFRESH;
+                    else if (lbl == "Shut Down") ic = MATERIAL_SYMBOLS_POWER_SETTINGS_NEW;
+                    else if (lbl.rfind("Save Power", 0) == 0) ic = MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_BOLT;
+                    else if (lbl.rfind("Power Off", 0) == 0) ic = MATERIAL_SYMBOLS_SCHEDULE;
+                    else ic = MATERIAL_SYMBOLS_POWER_SETTINGS_NEW;
+                } else if (picker_ctx_ == MenuPickerContext::PowerTimeoutAction) {
+                    ic = (lbl.rfind("* ", 0) == 0) ? MATERIAL_SYMBOLS_CHECK_CIRCLE : MATERIAL_SYMBOLS_SCHEDULE;
+                } else if (picker_ctx_ == MenuPickerContext::DeviceInfo) {
+                    if (lbl.rfind("Mac:", 0) == 0) ic = MATERIAL_SYMBOLS_MEMORY;
+                    else if (lbl.rfind("Firmware:", 0) == 0) ic = MATERIAL_SYMBOLS_CLOUD_DOWNLOAD;
+                    else ic = MATERIAL_SYMBOLS_INFO;
                 } else if (picker_ctx_ == MenuPickerContext::WifiAction) {
-                    if (mapped >= 0 || mapped == -10) {
-                        ic = MATERIAL_SYMBOLS_WIFI;
+                    if (mapped == -10) {
+                        ic = MATERIAL_SYMBOLS_LINK;
+                    } else if (mapped >= 0) {
+                        ic = (lbl.find(" - connected") != std::string::npos)
+                            ? MATERIAL_SYMBOLS_CHECK_CIRCLE
+                            : MATERIAL_SYMBOLS_WIFI;
                     } else if (mapped == -2) {
-                        ic = MATERIAL_SYMBOLS_REFRESH;
+                        ic = MATERIAL_SYMBOLS_DELETE;
                     }
+                } else if (picker_ctx_ == MenuPickerContext::RestartConfirm ||
+                           picker_ctx_ == MenuPickerContext::ShutdownConfirm ||
+                           picker_ctx_ == MenuPickerContext::WifiAddConfirm ||
+                           picker_ctx_ == MenuPickerContext::WifiResetConfirm) {
+                    ic = (lbl == "Yes") ? MATERIAL_SYMBOLS_CHECK_CIRCLE : MATERIAL_SYMBOLS_CANCEL;
                 } else {
                     ic = kSettingIcons[i % 6];
                 }
@@ -274,6 +326,81 @@ bool GlobyMenuController::RefreshMenuPickerDisplay() {
             const auto& ui_pal = globy::GetGlobyUiPalette(idle_screen_ ? static_cast<int>(idle_screen_->GetTheme()) : 4);
             const auto& pal = kPalette[i % 6];
             IdleScreen::CardMenuItem item;
+            if (globy::IsVietnamese()) {
+                static const std::pair<const char*, const char*> kMap[] = {
+                    {"Back", "Quay lại"},
+                    {"Done", "Xong"},
+                    {"Settings", "Cài đặt"},
+                    {"AI Agent", "Trợ lý AI"},
+                    {"Appearance", "Giao diện"},
+                    {"Language", "Ngôn ngữ"},
+                    {"System", "Hệ thống"},
+                    {"Theme", "Chủ đề"},
+                    {"LCD Setting", "Cài đặt LCD"},
+                    {"Auto Update", "Tự cập nhật"},
+                    {"Power", "Nguồn"},
+                    {"About speaker", "Thông tin loa"},
+                    {"Online Music", "Nhạc Online"},
+                    {"SD Card Music", "Nhạc thẻ nhớ"},
+                    {"Loading playlists...", "Đang tải..."},
+                    {"No folders", "Không có thư mục"},
+                    {"No SD card", "Chưa gắn thẻ nhớ"},
+                    {"Empty folder", "Thư mục trống"},
+                    {"SD: Read Err", "Thẻ: Lỗi đọc"},
+                    {"Alarm", "Báo thức"},
+                    {"No alarms", "Chưa có báo thức"},
+                    {"Delete Alarm", "Xóa báo thức"},
+                    {"Focus Time", "Tập trung"},
+                    {"Focus Timer", "Tập trung"},
+                    {"Vocabulary", "Từ vựng"},
+                    {"Speaking", "Luyện nói"},
+                    {"Presentation", "Thuyết trình"},
+                    {"My Profile", "Hồ sơ"},
+                    {"Free Talk", "Trò chuyện"},
+                    {"Guess Word", "Đoán từ"},
+                    {"Word Chain", "Nối từ"},
+                    {"Fun Math", "Toán vui"},
+                    {"Quiz Time", "Đố vui"},
+                    {"AI Tutor", "Gia sư AI"},
+                    {"Story Time", "Kể chuyện"},
+                    {"True or False", "Đúng hay Sai"},
+                    {"Roleplay Game", "Đóng vai"},
+                    {"Restart", "Khởi động lại"},
+                    {"Shut Down", "Tắt nguồn"},
+                    {"Yes", "Đồng ý"},
+                    {"No", "Không"},
+                    {"* Yes", "* Có"},
+                    {"  Yes", "  Có"},
+                    {"* No", "* Không"},
+                    {"  No", "  Không"},
+                    {"New Wifi", "Thêm Wi-Fi mới"},
+                    {"Reset Wi-Fi", "Đặt lại Wi-Fi"},
+                    {"Enable", "Bật"},
+                    {"Disable", "Tắt"},
+                    {"No SDCard", "Chưa gắn thẻ nhớ"},
+                    {"Candy Pink", "Hồng ngọt"},
+                    {"Sunny Orange", "Cam nắng"},
+                    {"Pastel Blue", "Xanh dịu"},
+                    {"Butter Yellow", "Vàng bơ"},
+                    {"Dark Premium", "Tối sang trọng"},
+                };
+                for (const auto& kv : kMap) {
+                    if (lbl == kv.first) { lbl = kv.second; break; }
+                }
+                if (lbl.rfind("Volume: ", 0) == 0) lbl = "Âm lượng: " + lbl.substr(8);
+                else if (lbl.rfind("Brightness: ", 0) == 0) lbl = "Độ sáng: " + lbl.substr(12);
+                else if (lbl == "Save Power: Yes") lbl = "Tiết kiệm pin: Bật";
+                else if (lbl == "Save Power: No") lbl = "Tiết kiệm pin: Tắt";
+                else if (lbl == "Power Off: Off") lbl = "Tự tắt: Tắt";
+                else if (lbl.rfind("Power Off: ", 0) == 0) lbl = "Tự tắt: " + lbl.substr(11);
+                else if (lbl.rfind("SD: Free ", 0) == 0) lbl = "Thẻ: Trống " + lbl.substr(9);
+                else if (lbl.rfind("Firmware: ", 0) == 0) lbl = "Phiên bản: " + lbl.substr(10);
+                else if (lbl.rfind("Model: ", 0) == 0) lbl = "Mẫu máy: " + lbl.substr(7);
+                const size_t conn_pos = lbl.find(" - connected");
+                if (conn_pos != std::string::npos) {
+                    lbl.replace(conn_pos, 12, " - đã kết nối");
+                }
+            }
             item.label = std::move(lbl);
             item.icon = ic;
             item.is_back = is_back;
@@ -314,7 +441,38 @@ bool GlobyMenuController::RefreshMenuPickerDisplay() {
         if (picker_index_ >= 0 && picker_index_ < total && !card_items[picker_index_].is_back) {
             theme.accent = card_items[picker_index_].accent;
         }
-        return idle_screen_->SetCardMenuPicker(picker_title_, card_items, picker_index_, theme);
+        std::string disp_title = picker_title_;
+        if (globy::IsVietnamese()) {
+            static const std::pair<const char*, const char*> kTitleMap[] = {
+                {"Settings", "Cài đặt"},
+                {"Appearance", "Giao diện"},
+                {"Language", "Ngôn ngữ"},
+                {"System", "Hệ thống"},
+                {"Theme", "Chủ đề"},
+                {"LCD Setting", "Cài đặt LCD"},
+                {"Auto Update", "Tự cập nhật"},
+                {"Power", "Nguồn"},
+                {"Power Timer", "Hẹn giờ tắt"},
+                {"About speaker", "Thông tin loa"},
+                {"Music", "Âm nhạc"},
+                {"Online Music", "Nhạc Online"},
+                {"SD Card Music", "Nhạc thẻ nhớ"},
+                {"AI Talk", "Chat AI"},
+                {"Learn", "Học tập"},
+                {"Clock", "Đồng hồ"},
+                {"Alarm", "Báo thức"},
+                {"Alarms", "Báo thức"},
+                {"Restart?", "Khởi động lại?"},
+                {"Shut Down?", "Tắt nguồn?"},
+                {"Add New WiFi?", "Thêm Wi-Fi?"},
+                {"Clear Saved WiFi?", "Xóa Wi-Fi?"},
+                {"Reset WiFi?", "Đặt lại Wi-Fi?"},
+            };
+            for (const auto& kv : kTitleMap) {
+                if (disp_title == kv.first) { disp_title = kv.second; break; }
+            }
+        }
+        return idle_screen_->SetCardMenuPicker(disp_title, card_items, picker_index_, theme);
     }
 
     return idle_screen_->SetMainMenuPicker(picker_title_, lines);
@@ -445,7 +603,7 @@ bool GlobyMenuController::OpenOnlinePlaylistPicker() {
                     ctrl->online_playlists_ = std::move(fetched);
                     if (ctrl->online_playlists_.empty()) {
                         ctrl->CloseMenuPicker();
-                        if (host) host->Alert("Music", "Online music unavailable.", "sad");
+                        if (host) host->Alert(globy::Tr("Music", "Âm nhạc"), globy::Tr("Online music unavailable.", "Nhạc Online không khả dụng."), "sad");
                         return;
                     }
                     std::vector<std::string> items;
@@ -565,7 +723,7 @@ bool GlobyMenuController::OpenAlarmDetailPicker(int entry_index) {
 }
 
 bool GlobyMenuController::OpenSettingActionPicker() {
-    std::vector<std::string> items = {"AI Agent", "Wi-Fi", "Appearance", "System", "Back"};
+    std::vector<std::string> items = {"AI Agent", "Wi-Fi", "Appearance", "Language", "System", "Back"};
     return OpenMenuPicker(MenuPickerContext::SettingAction, "Settings", items, 0);
 }
 
@@ -586,14 +744,14 @@ namespace {
 
 std::string FormatPowerOffTimeoutLabel(int seconds) {
     if (seconds < 3600) {
-        return std::to_string(seconds / 60) + "m";
+        return std::to_string(seconds / 60) + globy::Tr("m", " phút");
     }
     int hours = seconds / 3600;
     int minutes = (seconds % 3600) / 60;
     if (minutes == 0) {
-        return std::to_string(hours) + "h";
+        return std::to_string(hours) + globy::Tr("h", " giờ");
     }
-    return std::to_string(hours) + "h " + std::to_string(minutes) + "m";
+    return std::to_string(hours) + globy::Tr("h ", "g ") + std::to_string(minutes) + globy::Tr("m", "p");
 }
 
 std::vector<int> GetPowerTimeoutOptions() {
@@ -707,6 +865,17 @@ bool GlobyMenuController::OpenThemeSettingPicker() {
     return OpenMenuPicker(MenuPickerContext::ThemeSettingAction, "Theme", items, initial_idx, map);
 }
 
+bool GlobyMenuController::OpenLanguageSettingPicker() {
+    const int cur = globy::IsVietnamese() ? 1 : 0;
+    std::vector<std::string> items = {
+        std::string(cur == 0 ? "* " : "  ") + "English",
+        std::string(cur == 1 ? "* " : "  ") + "Tiếng Việt",
+        "Back",
+    };
+    std::vector<int> map = {0, 1, -1};
+    return OpenMenuPicker(MenuPickerContext::LanguageSettingAction, "Language", items, cur, map);
+}
+
 bool GlobyMenuController::OpenWifiPicker() {
     std::vector<std::string> items;
     std::vector<int> map;
@@ -766,7 +935,7 @@ bool GlobyMenuController::StartLearnPlayPrompt(const char* prompt, const char* a
     if (host_) {
         host_->EnsureIdleForMedia();
         host_->SendPromptToAi(prompt);
-        host_->Alert("Learn", alert_title, "quiz");
+        host_->Alert(globy::Tr("Learn", "Học tập"), alert_title, "quiz");
     }
     return true;
 }
@@ -830,7 +999,7 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
                 GlobyBridge::GetInstance().StartMediaLoadingVisualizer(
                     GlobyBridge::MediaType::SdMusic, track_name);
                 if (host_) {
-                    host_->ShowNotification("Loading...");
+                    host_->ShowNotification(globy::Tr("Loading...", "Đang tải..."));
                     host_->Schedule([sd, item]() {
                         sd->SetShuffleMode(false);
                         sd->SetRepeatMode(Esp32SdMusic::RepeatMode::RepeatAll);
@@ -865,11 +1034,11 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
                 if (host_) {
                     GlobyBridge::GetInstance().StartMediaLoadingVisualizer(
                         GlobyBridge::MediaType::OnlineMusic, cat_name);
-                    host_->ShowNotification("Loading...");
+                    host_->ShowNotification(globy::Tr("Loading...", "Đang tải..."));
                     host_->Schedule([music, cat_id, this]() {
                         if (!music->PlayWebCategory(cat_id) && host_) {
                             GlobyBridge::GetInstance().EndMediaLoading(true);
-                            host_->Alert("Globy Music", "Failed to load playlist.", "sad");
+                            host_->Alert("Globy Music", globy::Tr("Failed to load playlist.", "Không tải được danh sách."), "sad");
                         }
                     });
                 }
@@ -896,7 +1065,7 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
                     if (host_) {
                         GlobyBridge::GetInstance().StartMediaLoadingVisualizer(
                             GlobyBridge::MediaType::Radio, station);
-                        host_->ShowNotification("Loading...");
+                        host_->ShowNotification(globy::Tr("Loading...", "Đang tải..."));
                         struct RadioTaskCtx {
                             Esp32Radio* radio;
                             IGlobyHost* host;
@@ -909,7 +1078,7 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
                                 if (!play_ok && c->host) {
                                     c->host->Schedule([h = c->host]() {
                                         GlobyBridge::GetInstance().EndMediaLoading(true);
-                                        h->Alert("Radio", "Failed to play station.", "sad");
+                                        h->Alert("Radio", globy::Tr("Failed to play station.", "Không phát được kênh."), "sad");
                                     });
                                 }
                                 delete c;
@@ -917,7 +1086,7 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
                             }, "radio_tune", 10240, ctx, 4, nullptr) != pdPASS) {
                             delete ctx;
                             GlobyBridge::GetInstance().EndMediaLoading(true);
-                            host_->Alert("Radio", "Out of memory.", "sad");
+                            host_->Alert("Radio", globy::Tr("Out of memory.", "Hết bộ nhớ."), "sad");
                         }
                     }
                     keep_open = true;
@@ -950,14 +1119,14 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
         case MenuPickerContext::AiTalkAction:
             switch (picker_index_) {
                 case 0: ok = StartAiTalkFromMenu(); break;
-                case 1: ok = StartLearnPlayPrompt("English word guess game. Greet briefly and describe a simple English word.", "Guess Word!"); break;
-                case 2: ok = StartLearnPlayPrompt("2-player English Word Chain game (AI and Kid). AI starts with a word!", "Word Chain!"); break;
-                case 3: ok = StartLearnPlayPrompt("Kids math teacher roleplay. Greet briefly and immediately ask a simple math question.", "Fun Math!"); break;
-                case 4: ok = StartLearnPlayPrompt("Kids trivia host roleplay. Greet briefly and ask a simple trivia question.", "Quiz Time!"); break;
-                case 5: ok = StartLearnPlayPrompt("You are GLOBY AI Tutor for kids. Greet warmly, ask what school topic or English question they want help with today, and explain step by step.", "AI Tutor!"); break;
-                case 6: ok = StartLearnPlayPrompt("Interactive storytelling with kids in simple English. Start a mini-story!", "Story Time!"); break;
-                case 7: ok = StartLearnPlayPrompt("English True or False game for kids. State a fun statement!", "True or False!"); break;
-                case 8: ok = StartLearnPlayPrompt("Kids English roleplay game! Suggest 3 fun scenarios to pick!", "Roleplay Game!"); break;
+                case 1: ok = StartLearnPlayPrompt("English word guess game. Greet briefly and describe a simple English word.", globy::Tr("Guess Word!", "Đoán từ!")); break;
+                case 2: ok = StartLearnPlayPrompt("2-player English Word Chain game (AI and Kid). AI starts with a word!", globy::Tr("Word Chain!", "Nối từ!")); break;
+                case 3: ok = StartLearnPlayPrompt("Kids math teacher roleplay. Greet briefly and immediately ask a simple math question.", globy::Tr("Fun Math!", "Toán vui!")); break;
+                case 4: ok = StartLearnPlayPrompt("Kids trivia host roleplay. Greet briefly and ask a simple trivia question.", globy::Tr("Quiz Time!", "Đố vui!")); break;
+                case 5: ok = StartLearnPlayPrompt("You are GLOBY AI Tutor for kids. Greet warmly, ask what school topic or English question they want help with today, and explain step by step.", globy::Tr("AI Tutor!", "Gia sư AI!")); break;
+                case 6: ok = StartLearnPlayPrompt("Interactive storytelling with kids in simple English. Start a mini-story!", globy::Tr("Story Time!", "Kể chuyện!")); break;
+                case 7: ok = StartLearnPlayPrompt("English True or False game for kids. State a fun statement!", globy::Tr("True or False!", "Đúng hay Sai!")); break;
+                case 8: ok = StartLearnPlayPrompt("Kids English roleplay game! Suggest 3 fun scenarios to pick!", globy::Tr("Roleplay Game!", "Đóng vai!")); break;
                 case 9:
                     keep_main_menu_open_ = true;
                     ok = true;
@@ -1015,7 +1184,7 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
             const std::string sel = picker_items_[picker_index_];
             if (sel == "AI Agent") {
                 if (host_ && host_->IsOfflineMode()) {
-                    host_->ShowNotification("Requires Wi-Fi");
+                    host_->ShowNotification(globy::Tr("Requires Wi-Fi", "Cần kết nối Wi-Fi"));
                     keep_open = true;
                     ok = true;
                     break;
@@ -1031,13 +1200,16 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
                         if (std::isalnum(ch)) mac_compact.push_back(static_cast<char>(std::tolower(ch)));
                     }
                     std::string url = "https://app.globy.tech/role?mac=" + mac_compact;
-                    ok = qr.Show(url, "AI Agent Setup\nReboot speaker to apply.");
+                    ok = qr.Show(url, globy::Tr("AI Agent Setup\nReboot speaker to apply.", "Cài đặt Trợ lý AI\nKhởi động lại để áp dụng."));
                 }
             } else if (sel == "Wi-Fi") {
                 ok = OpenWifiPicker();
                 keep_open = ok;
             } else if (sel == "Appearance") {
                 ok = OpenSoundScreenPicker();
+                keep_open = ok;
+            } else if (sel == "Language") {
+                ok = OpenLanguageSettingPicker();
                 keep_open = ok;
             } else if (sel == "System") {
                 ok = OpenSystemPicker();
@@ -1099,14 +1271,15 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
                 host_->SetSettingsInt("power", "save_en", next ? 1 : 0);
                 host_->SetSettingsInt("wifi", "sleep_mode", next ? 1 : 0);
                 host_->ApplyPowerSaveSettings();
-                host_->ShowNotification(next ? "Save Power: Yes" : "Save Power: No");
+                host_->ShowNotification(globy::Tr(next ? "Save Power: Yes" : "Save Power: No",
+                                                 next ? "Tiết kiệm pin: Bật" : "Tiết kiệm pin: Tắt"));
                 ok = OpenPowerPicker();
                 keep_open = ok;
             } else if (picker_index_ == 3 && host_) {
                 bool save_en = (host_->GetSettingsInt("power", "save_en",
                                     host_->GetSettingsInt("wifi", "sleep_mode", 1)) != 0);
                 if (!save_en) {
-                    host_->ShowNotification("Save Power is OFF");
+                    host_->ShowNotification(globy::Tr("Save Power is OFF", "Tiết kiệm pin đang Tắt"));
                     ok = OpenPowerPicker();
                 } else {
                     ok = OpenPowerTimeoutPicker();
@@ -1124,7 +1297,7 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
                 int sec = options[picker_index_];
                 host_->SetSettingsInt("power", "off_sec", sec);
                 host_->ApplyPowerSaveSettings();
-                host_->ShowNotification("Power Off: " + FormatPowerOffTimeoutLabel(sec));
+                host_->ShowNotification(std::string(globy::Tr("Power Off: ", "Tự tắt: ")) + FormatPowerOffTimeoutLabel(sec));
             }
             ok = OpenPowerPicker();
             keep_open = ok;
@@ -1133,7 +1306,7 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
 
         case MenuPickerContext::RestartConfirm:
             if (picker_index_ == 0 && host_) {
-                host_->ShowNotification("Restarting...");
+                host_->ShowNotification(globy::Tr("Restarting...", "Đang khởi động lại..."));
                 host_->Reboot();
                 ok = true;
             } else {
@@ -1144,10 +1317,10 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
 
         case MenuPickerContext::ShutdownConfirm:
             if (picker_index_ == 0 && host_) {
-                host_->ShowNotification("Shutting down...");
+                host_->ShowNotification(globy::Tr("Shutting down...", "Đang tắt nguồn..."));
                 ok = host_->RequestShutdown();
                 if (!ok) {
-                    host_->ShowNotification("Shutdown N/A");
+                    host_->ShowNotification(globy::Tr("Shutdown N/A", "Không hỗ trợ tắt"));
                     ok = OpenPowerPicker();
                     keep_open = ok;
                 }
@@ -1190,6 +1363,25 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
             }
             break;
 
+        case MenuPickerContext::LanguageSettingAction:
+            if (item == 0 || item == 1) {
+                globy::SetVietnamese(item == 1);
+                if (host_) {
+                    host_->SetSettingsInt("idle_screen", "lang", item);
+                    host_->ShowNotification(item == 1 ? "Ngôn ngữ: Tiếng Việt" : "Language: English");
+                }
+                if (idle_screen_) {
+                    idle_screen_->RestoreSavedTheme();
+                    idle_screen_->RefreshLocalization();
+                }
+                ok = OpenSettingActionPicker();
+                keep_open = ok;
+            } else {
+                ok = OpenSettingActionPicker();
+                keep_open = ok;
+            }
+            break;
+
         case MenuPickerContext::WifiAction:
             if (item == -10) {
                 ok = OpenWifiAddConfirmPicker();
@@ -1201,7 +1393,7 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
                 ok = OpenSettingActionPicker();
                 keep_open = ok;
             } else if (item >= 0 && host_) {
-                host_->ShowNotification("Switching Wi-Fi...");
+                host_->ShowNotification(globy::Tr("Switching Wi-Fi...", "Đang đổi Wi-Fi..."));
                 host_->SelectSavedWifi(item);
                 ok = true;
             } else {
@@ -1215,7 +1407,7 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
                 if (idle_screen_) {
                     idle_screen_->HideIdleScreen();
                 }
-                host_->ShowNotification("Wi-Fi Setup...");
+                host_->ShowNotification(globy::Tr("Wi-Fi Setup...", "Cài đặt Wi-Fi..."));
                 host_->ResetWifiConfiguration();
                 ok = true;
             } else {
@@ -1227,7 +1419,7 @@ bool GlobyMenuController::ConfirmMenuPickerSelection() {
         case MenuPickerContext::WifiResetConfirm:
             if (picker_index_ == 0 && host_) {
                 host_->ClearSavedWifi();
-                host_->ShowNotification("Wi-Fi Cleared");
+                host_->ShowNotification(globy::Tr("Wi-Fi Cleared", "Đã xóa Wi-Fi"));
             }
             ok = OpenWifiPicker();
             keep_open = ok;
@@ -1261,7 +1453,7 @@ bool GlobyMenuController::ActivateMainMenuSelection() {
     auto item = idle_screen_->GetMainMenuItem();
     if (host_ && host_->IsOfflineMode() &&
         (item == IdleScreen::MainMenuItem::AiTalk || item == IdleScreen::MainMenuItem::Radio)) {
-        host_->ShowNotification("Requires Wi-Fi");
+        host_->ShowNotification(globy::Tr("Requires Wi-Fi", "Cần kết nối Wi-Fi"));
         return false;
     }
     switch (item) {

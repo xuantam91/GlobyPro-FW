@@ -1958,7 +1958,7 @@ bool Esp32SdMusic::OnPlaybackFinishedAndContinue()
     if (HadPlaybackError()) {
         ESP_LOGW(TAG, "Playback failed due to decoder error, skip to next track");
         if (host_) {
-            host_->ShowNotification("Skip");
+            host_->ShowNotification(globy::Tr("Skip", "Bỏ qua"));
         }
 
         int next_index = -1;

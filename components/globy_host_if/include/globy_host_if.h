@@ -1,6 +1,8 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <string>
@@ -188,6 +190,67 @@ inline const GlobyUiPalette& GetGlobyUiPalette(int theme_id) {
     };
     if (theme_id < 0 || theme_id > 4) return kPalettes[1];
     return kPalettes[theme_id];
+}
+
+inline std::atomic<int>& GlobalLangRef() {
+    static std::atomic<int> g_lang{0};  // 0 = English, 1 = Vietnamese
+    return g_lang;
+}
+
+inline bool IsVietnamese() {
+    return GlobalLangRef().load() == 1;
+}
+
+inline void SetVietnamese(bool vi) {
+    GlobalLangRef().store(vi ? 1 : 0);
+}
+
+inline const char* Tr(const char* en, const char* vi) {
+    return IsVietnamese() ? vi : en;
+}
+
+inline size_t Utf8CharLen(const std::string& s) {
+    size_t count = 0;
+    for (unsigned char c : s) {
+        if ((c & 0xC0) != 0x80) ++count;
+    }
+    return count;
+}
+
+inline const char* TrSys(const char* en) {
+    if (!en || !IsVietnamese()) return en;
+    static const std::pair<const char*, const char*> kSysMap[] = {
+        {"Initializing...", "Đang khởi tạo..."},
+        {"Listening...", "Đang nghe..."},
+        {"Speaking...", "Đang nói..."},
+        {"Connecting...", "Đang kết nối..."},
+        {"Scanning Wi-Fi...", "Đang quét Wi-Fi..."},
+        {"Waiting for network...", "Đang chờ mạng..."},
+        {"Detecting module...", "Đang kiểm tra mô-đun..."},
+        {"Checking for new version...", "Đang kiểm tra cập nhật..."},
+        {"Logging in...", "Đang đăng nhập..."},
+        {"Loading assets...", "Đang tải tài nguyên..."},
+        {"Please wait...", "Vui lòng đợi..."},
+        {"Activation", "Kích hoạt"},
+        {"Error", "Lỗi"},
+        {"Low battery, please charge", "Pin yếu, vui lòng sạc"},
+        {"AEC Off", "Tắt AEC"},
+        {"AEC On", "Bật AEC"},
+        {"Failed to download assets", "Tải tài nguyên thất bại"},
+        {"Please insert SIM card", "Vui lòng lắp thẻ SIM"},
+        {"Unable to access network, please check SIM card status", "Lỗi mạng, kiểm tra thẻ SIM"},
+        {"Modem initialization failed", "Khởi tạo modem thất bại"},
+        {"Entering Wi-Fi configuration mode...", "Đang vào chế độ cài Wi-Fi..."},
+        {"Wi-Fi Configuration Mode", "Cài đặt Wi-Fi"},
+        {"Sending failed, please check the network", "Gửi thất bại, kiểm tra mạng"},
+        {"Unable to connect to service, please try again later", "Không kết nối được máy chủ"},
+        {"Looking for available service", "Đang tìm máy chủ..."},
+        {"Waiting for response timeout", "Hết thời gian chờ phản hồi"},
+    };
+    for (const auto& kv : kSysMap) {
+        if (std::strcmp(en, kv.first) == 0) return kv.second;
+    }
+    return en;
 }
 
 } // namespace globy

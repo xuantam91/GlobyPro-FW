@@ -5,6 +5,11 @@
 #include "settings.h"
 #include "globy_host_if.h"
 
+extern "C" {
+extern const lv_font_t globy_font_vi_14;
+}
+#include "globy_host_if.h"
+
 #include <esp_err.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
@@ -25,6 +30,7 @@ LV_FONT_DECLARE(BUILTIN_TEXT_FONT);
 LV_FONT_DECLARE(BUILTIN_ICON_FONT);
 LV_FONT_DECLARE(font_material_symbols_30_4);
 LV_FONT_DECLARE(font_noto_emoji_30_4);
+LV_FONT_DECLARE(globy_font_vi_20);
 
 void LcdDisplay::InitializeLcdThemes() {
     auto text_font = std::make_shared<LvglBuiltInFont>(&BUILTIN_TEXT_FONT);
@@ -503,6 +509,7 @@ void LcdDisplay::SetupUI() {
 
     notification_label_ = lv_label_create(status_bar_);
     lv_obj_set_width(notification_label_, LV_HOR_RES * 0.8);
+    lv_obj_set_style_text_font(notification_label_, &globy_font_vi_20, 0);
     lv_obj_set_style_text_align(notification_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(notification_label_, lvgl_theme->text_color(), 0);
     lv_label_set_text(notification_label_, "");
@@ -511,10 +518,11 @@ void LcdDisplay::SetupUI() {
 
     status_label_ = lv_label_create(status_bar_);
     lv_obj_set_width(status_label_, LV_HOR_RES * 0.8);
+    lv_obj_set_style_text_font(status_label_, &globy_font_vi_20, 0);
     lv_label_set_long_mode(status_label_, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_obj_set_style_text_align(status_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(status_label_, lvgl_theme->text_color(), 0);
-    lv_label_set_text(status_label_, Lang::Strings::INITIALIZING);
+    lv_label_set_text(status_label_, globy::TrSys(Lang::Strings::INITIALIZING));
     lv_obj_align(status_label_, LV_ALIGN_CENTER, 0, 0);
 
     /* Content - Chat area */
@@ -546,7 +554,8 @@ void LcdDisplay::SetupUI() {
     lv_obj_set_style_bg_color(low_battery_popup_, lvgl_theme->low_battery_color(), 0);
     lv_obj_set_style_radius(low_battery_popup_, lvgl_theme->spacing(4), 0);
     low_battery_label_ = lv_label_create(low_battery_popup_);
-    lv_label_set_text(low_battery_label_, Lang::Strings::BATTERY_NEED_CHARGE);
+    lv_obj_set_style_text_font(low_battery_label_, &globy_font_vi_20, 0);
+    lv_label_set_text(low_battery_label_, globy::TrSys(Lang::Strings::BATTERY_NEED_CHARGE));
     lv_obj_set_style_text_color(low_battery_label_, lv_color_white(), 0);
     lv_obj_center(low_battery_label_);
     lv_obj_add_flag(low_battery_popup_, LV_OBJ_FLAG_HIDDEN);
@@ -1037,6 +1046,7 @@ void LcdDisplay::SetupUI() {
 
     notification_label_ = lv_label_create(status_bar_);
     lv_obj_set_width(notification_label_, LV_HOR_RES * 0.75);
+    lv_obj_set_style_text_font(notification_label_, &globy_font_vi_20, 0);
     lv_obj_set_style_text_align(notification_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(notification_label_, lvgl_theme->text_color(), 0);
     lv_label_set_text(notification_label_, "");
@@ -1045,10 +1055,11 @@ void LcdDisplay::SetupUI() {
 
     status_label_ = lv_label_create(status_bar_);
     lv_obj_set_width(status_label_, LV_HOR_RES * 0.75);
+    lv_obj_set_style_text_font(status_label_, &globy_font_vi_20, 0);
     lv_label_set_long_mode(status_label_, LV_LABEL_LONG_SCROLL_CIRCULAR);
     lv_obj_set_style_text_align(status_label_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(status_label_, lvgl_theme->text_color(), 0);
-    lv_label_set_text(status_label_, Lang::Strings::INITIALIZING);
+    lv_label_set_text(status_label_, globy::TrSys(Lang::Strings::INITIALIZING));
     lv_obj_align(status_label_, LV_ALIGN_CENTER, 0, 0);
 
 #if CONFIG_USE_MULTILINE_CHAT_MESSAGE
@@ -1116,7 +1127,8 @@ void LcdDisplay::SetupUI() {
     lv_obj_set_style_radius(low_battery_popup_, lvgl_theme->spacing(4), 0);
 
     low_battery_label_ = lv_label_create(low_battery_popup_);
-    lv_label_set_text(low_battery_label_, Lang::Strings::BATTERY_NEED_CHARGE);
+    lv_obj_set_style_text_font(low_battery_label_, &globy_font_vi_20, 0);
+    lv_label_set_text(low_battery_label_, globy::TrSys(Lang::Strings::BATTERY_NEED_CHARGE));
     lv_obj_set_style_text_color(low_battery_label_, lv_color_white(), 0);
     lv_obj_center(low_battery_label_);
     lv_obj_add_flag(low_battery_popup_, LV_OBJ_FLAG_HIDDEN);
@@ -1174,7 +1186,12 @@ void LcdDisplay::SetChatMessage(const char* role, const char* content) {
         return;
     }
     lv_anim_delete(chat_message_label_, nullptr);
-    lv_label_set_text(chat_message_label_, content);
+    if (globy::IsVietnamese() && role != nullptr && strcmp(role, "system") == 0) {
+        lv_obj_set_style_text_font(chat_message_label_, &globy_font_vi_14, 0);
+    } else {
+        lv_obj_remove_local_style_prop(chat_message_label_, LV_STYLE_TEXT_FONT, 0);
+    }
+    lv_label_set_text(chat_message_label_, globy::TrSys(content));
     // Show bottom_bar_ only when there is content (and subtitle is not globally hidden)
     if (bottom_bar_ != nullptr) {
         if (content == nullptr || content[0] == '\0') {
@@ -1617,9 +1634,9 @@ void LcdDisplay::ShowSystemUpdate(int stage, int progress, const std::string& cu
         lv_obj_t* title_lbl = lv_label_create(update_overlay_);
         lv_obj_set_width(title_lbl, LV_HOR_RES - 84);
         lv_obj_set_style_text_align(title_lbl, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_style_text_font(title_lbl, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(title_lbl, &globy_font_vi_14, 0);
         lv_obj_set_style_text_color(title_lbl, text_pri, 0);
-        lv_label_set_text(title_lbl, "System Update");
+        lv_label_set_text(title_lbl, globy::Tr("System Update", "Cập nhật hệ thống"));
         lv_obj_align(title_lbl, LV_ALIGN_TOP_MID, 0, 16);
 
         update_bat_lbl_ = lv_label_create(update_overlay_);
@@ -1647,7 +1664,7 @@ void LcdDisplay::ShowSystemUpdate(int stage, int progress, const std::string& cu
         update_pct_lbl_ = lv_label_create(update_overlay_);
         lv_obj_set_width(update_pct_lbl_, LV_HOR_RES);
         lv_obj_set_style_text_align(update_pct_lbl_, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_style_text_font(update_pct_lbl_, &lv_font_montserrat_28, 0);
+        lv_obj_set_style_text_font(update_pct_lbl_, &globy_font_vi_20, 0);
         lv_obj_align(update_pct_lbl_, LV_ALIGN_CENTER, 0, -10);
 
         update_bar_ = lv_bar_create(update_overlay_);
@@ -1661,19 +1678,23 @@ void LcdDisplay::ShowSystemUpdate(int stage, int progress, const std::string& cu
         lv_obj_set_style_bg_opa(update_bar_, LV_OPA_COVER, LV_PART_INDICATOR);
 
         update_cur_lbl_ = lv_label_create(update_overlay_);
-        lv_obj_set_style_text_font(update_cur_lbl_, &lv_font_montserrat_14, 0);
+        lv_obj_set_width(update_cur_lbl_, 112);
+        lv_label_set_long_mode(update_cur_lbl_, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_font(update_cur_lbl_, &globy_font_vi_14, 0);
         lv_obj_set_style_text_color(update_cur_lbl_, text_sec, 0);
         lv_obj_align(update_cur_lbl_, LV_ALIGN_LEFT_MID, 24, 50);
 
         update_new_lbl_ = lv_label_create(update_overlay_);
-        lv_obj_set_style_text_font(update_new_lbl_, &lv_font_montserrat_14, 0);
+        lv_obj_set_width(update_new_lbl_, 80);
+        lv_label_set_long_mode(update_new_lbl_, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_font(update_new_lbl_, &globy_font_vi_14, 0);
         lv_obj_set_style_text_align(update_new_lbl_, LV_TEXT_ALIGN_RIGHT, 0);
         lv_obj_align(update_new_lbl_, LV_ALIGN_RIGHT_MID, -24, 50);
 
         update_note_lbl_ = lv_label_create(update_overlay_);
         lv_obj_set_width(update_note_lbl_, LV_HOR_RES - 32);
         lv_obj_set_style_text_align(update_note_lbl_, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_style_text_font(update_note_lbl_, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(update_note_lbl_, &globy_font_vi_14, 0);
         lv_obj_set_style_text_color(update_note_lbl_, text_sec, 0);
         lv_label_set_long_mode(update_note_lbl_, LV_LABEL_LONG_DOT);
         lv_obj_align(update_note_lbl_, LV_ALIGN_CENTER, 0, 82);
@@ -1681,7 +1702,7 @@ void LcdDisplay::ShowSystemUpdate(int stage, int progress, const std::string& cu
         update_sub_lbl_ = lv_label_create(update_overlay_);
         lv_obj_set_width(update_sub_lbl_, LV_HOR_RES - 32);
         lv_obj_set_style_text_align(update_sub_lbl_, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_style_text_font(update_sub_lbl_, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(update_sub_lbl_, &globy_font_vi_14, 0);
         lv_obj_set_style_text_color(update_sub_lbl_, text_pri, 0);
         lv_obj_align(update_sub_lbl_, LV_ALIGN_CENTER, 0, 102);
     }
@@ -1715,42 +1736,42 @@ void LcdDisplay::ShowSystemUpdate(int stage, int progress, const std::string& cu
         lv_obj_set_style_bg_color(update_bar_, accent, LV_PART_INDICATOR);
         lv_bar_set_value(update_bar_, stage == 1 ? 100 : pct, LV_ANIM_OFF);
 
-        lv_label_set_text_fmt(update_cur_lbl_, "Current: %s", cur_ver.c_str());
+        lv_label_set_text_fmt(update_cur_lbl_, "%s %s", globy::Tr("Current:", "Hiện tại:"), cur_ver.c_str());
         lv_obj_set_style_text_color(update_new_lbl_, text_pri, 0);
-        lv_label_set_text_fmt(update_new_lbl_, "New: %s", new_ver.c_str());
-        lv_label_set_text(update_note_lbl_, note.empty() ? (stage == 1 ? "Verifying firmware..." : "Downloading...") : note.c_str());
-        lv_label_set_text(update_sub_lbl_, "Do not turn off");
+        lv_label_set_text_fmt(update_new_lbl_, "%s %s", globy::Tr("New:", "Mới:"), new_ver.c_str());
+        lv_label_set_text(update_note_lbl_, note.empty() ? (stage == 1 ? globy::Tr("Verifying firmware...", "Đang kiểm tra...") : globy::Tr("Downloading...", "Đang tải...")) : note.c_str());
+        lv_label_set_text(update_sub_lbl_, globy::Tr("Do not turn off", "Không tắt nguồn"));
     } else if (stage == 2) {
         lv_obj_set_style_bg_color(update_badge_, green_bg, 0);
         lv_obj_set_style_text_color(update_icon_lbl_, green_fg, 0);
         lv_label_set_text(update_icon_lbl_, MATERIAL_SYMBOLS_CHECK_CIRCLE);
 
         lv_obj_set_style_text_color(update_pct_lbl_, green_fg, 0);
-        lv_label_set_text(update_pct_lbl_, "Done!");
+        lv_label_set_text(update_pct_lbl_, globy::Tr("Done!", "Xong!"));
 
         lv_obj_clear_flag(update_bar_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_bg_color(update_bar_, green_fg, LV_PART_INDICATOR);
         lv_bar_set_value(update_bar_, 100, LV_ANIM_OFF);
 
-        lv_label_set_text_fmt(update_cur_lbl_, "Previous: %s", cur_ver.c_str());
+        lv_label_set_text_fmt(update_cur_lbl_, "%s %s", globy::Tr("Previous:", "Trước:"), cur_ver.c_str());
         lv_obj_set_style_text_color(update_new_lbl_, green_fg, 0);
-        lv_label_set_text_fmt(update_new_lbl_, "Installed: %s", new_ver.c_str());
-        lv_label_set_text(update_note_lbl_, note.empty() ? "Update successful" : note.c_str());
-        lv_label_set_text(update_sub_lbl_, "Rebooting...");
+        lv_label_set_text_fmt(update_new_lbl_, "%s %s", globy::Tr("Installed:", "Đã cài:"), new_ver.c_str());
+        lv_label_set_text(update_note_lbl_, note.empty() ? globy::Tr("Update successful", "Cập nhật thành công") : note.c_str());
+        lv_label_set_text(update_sub_lbl_, globy::Tr("Rebooting...", "Đang khởi động lại..."));
     } else {
         lv_obj_set_style_bg_color(update_badge_, red_bg, 0);
         lv_obj_set_style_text_color(update_icon_lbl_, red_fg, 0);
         lv_label_set_text(update_icon_lbl_, MATERIAL_SYMBOLS_CANCEL);
 
         lv_obj_set_style_text_color(update_pct_lbl_, red_fg, 0);
-        lv_label_set_text(update_pct_lbl_, "Failed");
+        lv_label_set_text(update_pct_lbl_, globy::Tr("Failed", "Thất bại"));
 
         lv_obj_add_flag(update_bar_, LV_OBJ_FLAG_HIDDEN);
 
-        lv_label_set_text_fmt(update_cur_lbl_, "Current: %s", cur_ver.c_str());
+        lv_label_set_text_fmt(update_cur_lbl_, "%s %s", globy::Tr("Current:", "Hiện tại:"), cur_ver.c_str());
         lv_obj_set_style_text_color(update_new_lbl_, text_pri, 0);
-        lv_label_set_text_fmt(update_new_lbl_, "New: %s", new_ver.c_str());
-        lv_label_set_text(update_note_lbl_, note.empty() ? "Upgrade failed" : note.c_str());
-        lv_label_set_text(update_sub_lbl_, "Restarting...");
+        lv_label_set_text_fmt(update_new_lbl_, "%s %s", globy::Tr("New:", "Mới:"), new_ver.c_str());
+        lv_label_set_text(update_note_lbl_, note.empty() ? globy::Tr("Upgrade failed", "Cập nhật thất bại") : note.c_str());
+        lv_label_set_text(update_sub_lbl_, globy::Tr("Restarting...", "Đang khởi động lại..."));
     }
 }

@@ -84,6 +84,7 @@ public:
                            int selected_index,
                            const CardMenuTheme& theme);
     void ClearMainMenuPicker();
+    void RefreshLocalization();
     bool IsMainMenuPickerActive() const { return picker_visible_; }
     void HideIdleScreen();
 
@@ -197,7 +198,7 @@ private:
     std::array<void*, 6> menu_text_labels_;
 #endif
     std::array<int, 3> last_hms_;
-    char last_date_cache_[16] = {};
+    char last_date_cache_[40] = {};
     std::string last_weekday_cache_;
     const char* last_wifi_icon_cache_ = nullptr;
     const char* last_bat_icon_cache_ = nullptr;

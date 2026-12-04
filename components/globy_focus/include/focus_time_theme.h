@@ -12,7 +12,9 @@ enum class FocusMode : uint8_t {
 
 struct FocusModeTheme {
     const char* name;
+    const char* name_vi;
     const char* running_text;
+    const char* running_text_vi;
     uint32_t bg;
     uint32_t secondary_bg;
     uint32_t ring_progress;
@@ -34,7 +36,9 @@ inline constexpr FocusModeTheme kFocusThemes[] = {
     // Study Time (default 25 min -> index 4)
     {
         "Study Time",
+        "Giờ học",
         "Keep going!",
+        "Cố lên nào!",
         0x12263E,
         0x182F49,
         0x53C9FF,
@@ -50,7 +54,9 @@ inline constexpr FocusModeTheme kFocusThemes[] = {
     // Play Time (default 20 min -> index 3)
     {
         "Play Time",
+        "Giờ chơi",
         "Have fun!",
+        "Chơi vui nhé!",
         0x302344,
         0x382950,
         0xC5A1FF,
@@ -66,7 +72,9 @@ inline constexpr FocusModeTheme kFocusThemes[] = {
     // Break Time (default 5 min -> index 1)
     {
         "Break Time",
+        "Nghỉ ngơi",
         "Take a rest",
+        "Thư giãn chút nhé",
         0x173B32,
         0x1C4238,
         0x8BE4B3,
@@ -105,17 +113,18 @@ inline constexpr FocusAlarmTheme kAlarmTheme{};
 
 struct DailyAlarmPreset {
     const char* label;
+    const char* label_vi;
     int default_hour;
     int default_min;
 };
 
 inline constexpr DailyAlarmPreset kDailyAlarmPresets[] = {
-    {"Wake Up",      6, 30},
-    {"Go to School", 7, 15},
-    {"Dinner",      18, 30},
-    {"Homework",    19, 30},
-    {"Bedtime",     21, 30},
-    {"Custom Alarm", 8,  0},
+    {"Wake Up",      "Thức dậy",    6, 30},
+    {"Go to School", "Đi học",      7, 15},
+    {"Dinner",       "Ăn tối",     18, 30},
+    {"Homework",     "Làm bài tập",19, 30},
+    {"Bedtime",      "Đi ngủ",     21, 30},
+    {"Custom Alarm", "Tùy chỉnh",   8,  0},
 };
 inline constexpr int kDailyAlarmPresetCount = 6;
 
