@@ -160,7 +160,7 @@ void QRCodeDisplay::RenderColor(const uint8_t* qrcode,
     bool is_ai_agent = (current_url_.find("/role?") != std::string::npos);
     bool is_learn_pair = (text && std::string(text).find("learn.globy.tech") != std::string::npos);
     int canvas_w = screen_w;
-    int canvas_h = is_activation ? (screen_h - 26) : screen_h;
+    int canvas_h = screen_h;
 
     // Allocate RGB565 buffer in SPIRAM
     auto* buf = static_cast<uint16_t*>(
@@ -175,7 +175,7 @@ void QRCodeDisplay::RenderColor(const uint8_t* qrcode,
     // Create LVGL canvas (unified dark premium theme for all QR screens)
     auto* canvas = lv_canvas_create(lv_scr_act());
     lv_canvas_set_buffer(canvas, buf, canvas_w, canvas_h, LV_COLOR_FORMAT_RGB565);
-    lv_obj_set_pos(canvas, 0, is_activation ? 26 : 0);
+    lv_obj_set_pos(canvas, 0, 0);
     lv_obj_set_size(canvas, canvas_w, canvas_h);
     lv_canvas_fill_bg(canvas, lv_color_make(0x0F, 0x17, 0x2A), LV_OPA_COVER);
     lv_obj_move_foreground(canvas);
@@ -191,7 +191,7 @@ void QRCodeDisplay::RenderColor(const uint8_t* qrcode,
 
     int qr_px = qr_size * pixel_size;
     int qr_pos_x = (canvas_w - qr_px) / 2;
-    int qr_pos_y = (is_activation ? 46 : 52) + ((card_box - qr_px) / 2);
+    int qr_pos_y = 52 + ((card_box - qr_px) / 2);
 
     lv_layer_t layer;
     lv_canvas_init_layer(canvas, &layer);
@@ -255,7 +255,7 @@ void QRCodeDisplay::RenderColor(const uint8_t* qrcode,
             if (main_line.length() > 6) main_line = main_line.substr(main_line.length() - 6);
         }
         if (main_line.empty()) main_line = "------";
-        sub_line = "app.globy.tech";
+        sub_line = "1. Scan QR -> app.globy.tech\n2. Enter code above";
         large_main = true;
     } else if (is_ai_agent) {
         pill_title = "AI Agent";

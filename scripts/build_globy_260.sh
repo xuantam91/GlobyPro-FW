@@ -5,8 +5,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 DIST_DIR="$PROJECT_DIR/dist"
 
-TARGET_VARIANT="${1:-v1}"   # v1 | v2 | all
-MAC_MODE="${2:-mac-origin}" # mac-origin | mac-plus-1
+TARGET_VARIANT="${1:-all}"   # v1 | v2 | all
+MAC_MODE="${2:-all}"         # mac-origin | mac-plus-1 | all
+FW_VER="2.6.2"
 
 if [[ -f "/Users/tamtran/esp-idf-6.0.1/export.sh" ]]; then
   # shellcheck source=/dev/null
@@ -21,35 +22,47 @@ fi
 
 mkdir -p "$DIST_DIR"
 
+merge_full() {
+  local bdir="$1"
+  local assets="$2"
+  local out="$3"
+  python -m esptool --chip esp32s3 merge-bin \
+    -o "$out" \
+    --flash-mode dio --flash-size 16MB --flash-freq 80m \
+    0x0 "$bdir/bootloader/bootloader.bin" \
+    0x8000 "$bdir/partition_table/partition-table.bin" \
+    0xd000 "$bdir/ota_data_initial.bin" \
+    0x20000 "$bdir/xiaozhi.bin" \
+    0x800000 "$assets"
+}
+
 build_variant() {
   local variant="$1"
+  local mac_mode="$2"
   local build_dir=""
   local board_cfg=""
-  local out_prefix=""
+  local proj_ver="$FW_VER"
 
-  local proj_ver="2.6.0"
   if [[ "$variant" == "v1" ]]; then
     build_dir="build_v1"
     board_cfg="sdkconfig.jiuchuan_v1"
-    out_prefix="Globy_Pro_v2.6.0"
-    proj_ver="2.6.0"
+    proj_ver="$FW_VER"
   elif [[ "$variant" == "v2" ]]; then
     build_dir="build_v2"
     board_cfg="sdkconfig.jiuchuan_v2"
-    out_prefix="Globy_Duo_v2.6.0-V2"
-    proj_ver="2.6.0-V2"
+    proj_ver="${FW_VER}-V2"
   else
     echo "Unknown variant: $variant (expected v1 | v2 | all)"
     exit 1
   fi
 
   local defaults="sdkconfig.defaults;sdkconfig.defaults.esp32s3;sdkconfig.globy.defaults;$board_cfg"
-  if [[ "$MAC_MODE" == "mac-plus-1" ]]; then
+  if [[ "$mac_mode" == "mac-plus-1" ]]; then
     defaults="$defaults;sdkconfig.mac_plus_1"
     build_dir="${build_dir}_mac1"
   fi
 
-  echo "=== Building $variant ($MAC_MODE, PROJECT_VER=$proj_ver) in $build_dir ==="
+  echo "=== Building $variant ($mac_mode, PROJECT_VER=$proj_ver) in $build_dir ==="
   (
     cd "$PROJECT_DIR"
     idf.py -B "$build_dir" \
@@ -60,30 +73,51 @@ build_variant() {
       build
   )
 
-  cp "$PROJECT_DIR/$build_dir/xiaozhi.bin" "$DIST_DIR/${out_prefix}_${MAC_MODE}_OTA.bin"
-  python -m esptool --chip esp32s3 merge-bin \
-    -o "$DIST_DIR/${out_prefix}_${MAC_MODE}_Full_0x0.bin" \
-    --flash-mode dio --flash-size 16MB --flash-freq 80m \
-    0x0 "$PROJECT_DIR/$build_dir/bootloader/bootloader.bin" \
-    0x8000 "$PROJECT_DIR/$build_dir/partition_table/partition-table.bin" \
-    0xd000 "$PROJECT_DIR/$build_dir/ota_data_initial.bin" \
-    0x20000 "$PROJECT_DIR/$build_dir/xiaozhi.bin" \
-    0x800000 "$PROJECT_DIR/$build_dir/generated_assets.bin"
-
-  echo "=== Output artifacts ==="
-  ls -lh "$DIST_DIR/${out_prefix}_${MAC_MODE}_OTA.bin" "$DIST_DIR/${out_prefix}_${MAC_MODE}_Full_0x0.bin"
+  if [[ "$variant" == "v1" ]]; then
+    if [[ "$mac_mode" == "mac-plus-1" ]]; then
+      # V1 OTA must come from build_v1_mac1 (CONFIG_CHANGED_MAC_ADDRESS=y) so both MAC and MAC+1 work.
+      cp "$PROJECT_DIR/$build_dir/xiaozhi.bin" "$DIST_DIR/Globy_Pro_v${FW_VER}_V1_OTA_MAC_and_MAC+1.bin"
+      merge_full "$PROJECT_DIR/$build_dir" "$PROJECT_DIR/assets_bin/Assets-Beige-HiTelly.bin" "$DIST_DIR/Globy_Pro_v${FW_VER}_V1_mac-plus-1_Beige_Full_0x0.bin"
+      merge_full "$PROJECT_DIR/$build_dir" "$PROJECT_DIR/assets_bin/Assets-Rose-HiTelly.bin" "$DIST_DIR/Globy_Pro_v${FW_VER}_V1_mac-plus-1_Rose_Full_0x0.bin"
+    else
+      merge_full "$PROJECT_DIR/$build_dir" "$PROJECT_DIR/assets_bin/Assets-Beige-HiTelly.bin" "$DIST_DIR/Globy_Pro_v${FW_VER}_V1_mac-origin_Beige_Full_0x0.bin"
+      merge_full "$PROJECT_DIR/$build_dir" "$PROJECT_DIR/assets_bin/Assets-Rose-HiTelly.bin" "$DIST_DIR/Globy_Pro_v${FW_VER}_V1_mac-origin_Rose_Full_0x0.bin"
+    fi
+  else
+    cp "$PROJECT_DIR/$build_dir/xiaozhi.bin" "$DIST_DIR/Globy_Duo_v${FW_VER}-V2_OTA.bin"
+    merge_full "$PROJECT_DIR/$build_dir" "$PROJECT_DIR/assets_bin/Assets-Rose-HiTelly.bin" "$DIST_DIR/Globy_Duo_v${FW_VER}-V2_${mac_mode}_Pink_Full_0x0.bin"
+    merge_full "$PROJECT_DIR/$build_dir" "$PROJECT_DIR/assets_bin/Assets-Yellow-HiTelly.bin" "$DIST_DIR/Globy_Duo_v${FW_VER}-V2_${mac_mode}_Yellow_Full_0x0.bin"
+  fi
 }
 
 case "$TARGET_VARIANT" in
-  v1|v2)
-    build_variant "$TARGET_VARIANT"
+  v1)
+    if [[ "$MAC_MODE" == "all" ]]; then
+      build_variant "v1" "mac-origin"
+      build_variant "v1" "mac-plus-1"
+    else
+      build_variant "v1" "$MAC_MODE"
+    fi
+    ;;
+  v2)
+    [[ "$MAC_MODE" == "all" ]] && MAC_MODE="mac-origin"
+    build_variant "v2" "$MAC_MODE"
     ;;
   all)
-    build_variant "v1"
-    build_variant "v2"
+    if [[ "$MAC_MODE" == "all" ]]; then
+      build_variant "v1" "mac-origin"
+      build_variant "v1" "mac-plus-1"
+      build_variant "v2" "mac-origin"
+    else
+      build_variant "v1" "$MAC_MODE"
+      build_variant "v2" "$MAC_MODE"
+    fi
     ;;
   *)
-    echo "Usage: $(basename "$0") [v1|v2|all] [mac-origin|mac-plus-1]"
+    echo "Usage: $(basename "$0") [v1|v2|all] [mac-origin|mac-plus-1|all]"
     exit 1
     ;;
 esac
+
+echo "=== Output artifacts in $DIST_DIR ==="
+ls -lh "$DIST_DIR"/*.bin

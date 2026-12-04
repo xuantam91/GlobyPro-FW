@@ -7,6 +7,7 @@
 #include "display.h"
 #include "globy_bridge.h"
 #include "globy_host_impl.h"
+#include "qrcode_display.h"
 #include "mcp_server.h"
 #include "mqtt_protocol.h"
 #include "settings.h"
@@ -379,6 +380,7 @@ void Application::HandleActivationDoneEvent() {
     ESP_LOGI(TAG, "Activation done");
 
     SystemInfo::PrintHeapStats();
+    qrcode::QRCodeDisplay::GetInstance().Clear();
     SetDeviceState(kDeviceStateIdle);
 
     has_server_time_ = ota_->HasServerTime();
@@ -871,6 +873,7 @@ void Application::ShowActivationCode(const std::string& code, const std::string&
 
     // This sentence uses 9KB of SRAM, so we need to wait for it to finish
     Alert(Lang::Strings::ACTIVATION, message.c_str(), "link", Lang::Sounds::OGG_ACTIVATION);
+    qrcode::QRCodeDisplay::GetInstance().Show("https://app.globy.tech", code.c_str());
 
     for (const auto& digit : code) {
         auto it = std::find_if(digit_sounds.begin(), digit_sounds.end(),
@@ -1434,6 +1437,11 @@ void Application::Reboot() {
     }
     protocol_.reset();
     audio_service_.Stop();
+    if (auto* codec = Board::GetInstance().GetAudioCodec()) {
+        codec->SetPaEnabled(false);
+        codec->EnableOutput(false);
+        codec->EnableInput(false);
+    }
 
     vTaskDelay(pdMS_TO_TICKS(1000));
     esp_restart();
@@ -1457,24 +1465,31 @@ bool Application::UpgradeFirmware(const std::string& url, const std::string& ver
     }
     ESP_LOGI(TAG, "Starting firmware upgrade from URL: %s", upgrade_url.c_str());
 
-    Alert(Lang::Strings::OTA_UPGRADE, Lang::Strings::UPGRADING, "download",
-          Lang::Sounds::OGG_UPGRADE);
+    const std::string cur_ver = ota_ ? ota_->GetCurrentVersion() : "";
+    display->ShowSystemUpdate(0, 0, cur_ver, version_info, "Preparing...");
+    audio_service_.PlaySound(Lang::Sounds::OGG_UPGRADE);
     vTaskDelay(pdMS_TO_TICKS(3000));
 
     SetDeviceState(kDeviceStateUpgrading);
 
-    std::string message = std::string(Lang::Strings::NEW_VERSION) + version_info;
-    display->SetChatMessage("system", message.c_str());
-
     board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
     audio_service_.Stop();
+    if (auto* codec = board.GetAudioCodec()) {
+        codec->SetPaEnabled(false);
+        codec->EnableOutput(false);
+    }
     vTaskDelay(pdMS_TO_TICKS(1000));
 
-    bool upgrade_success = Ota::Upgrade(upgrade_url, [this, display](int progress, size_t speed) {
-        char buffer[32];
-        snprintf(buffer, sizeof(buffer), "%d%% %uKB/s", progress, speed / 1024);
-        Schedule([display, message = std::string(buffer)]() {
-            display->SetChatMessage("system", message.c_str());
+    int last_pct = -1;
+    bool upgrade_success = Ota::Upgrade(upgrade_url, [this, display, cur_ver, version_info, &last_pct](int progress, size_t speed) {
+        if (progress == last_pct) {
+            return;
+        }
+        last_pct = progress;
+        const int stage = (progress >= 100) ? 1 : 0;
+        const std::string note = (progress >= 100) ? "Verifying firmware..." : "Downloading...";
+        Schedule([display, stage, progress, cur_ver, version_info, note]() {
+            display->ShowSystemUpdate(stage, progress, cur_ver, version_info, note);
         });
     });
 
@@ -1484,14 +1499,15 @@ bool Application::UpgradeFirmware(const std::string& url, const std::string& ver
                  "Firmware upgrade failed, restarting audio service and continuing operation...");
         audio_service_.Start();                              // Restart audio service
         board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);  // Restore power save level
-        Alert(Lang::Strings::ERROR, Lang::Strings::UPGRADE_FAILED, "cancel",
-              Lang::Sounds::OGG_EXCLAMATION);
+        display->ShowSystemUpdate(3, 0, cur_ver, version_info, "Upgrade failed");
+        audio_service_.PlaySound(Lang::Sounds::OGG_EXCLAMATION);
         vTaskDelay(pdMS_TO_TICKS(3000));
+        display->ClearSystemUpdate();
         return false;
     } else {
         // Upgrade success, reboot immediately
         ESP_LOGI(TAG, "Firmware upgrade successful, rebooting...");
-        display->SetChatMessage("system", "Upgrade successful, rebooting...");
+        display->ShowSystemUpdate(2, 100, cur_ver, version_info, "Update successful");
         vTaskDelay(pdMS_TO_TICKS(1000));  // Brief pause to show message
         Reboot();
         return true;

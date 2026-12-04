@@ -35,6 +35,17 @@ protected:
     std::unique_ptr<LvglImage> preview_image_cached_ = nullptr;
     bool hide_subtitle_ = false;  // Control whether to hide chat messages/subtitles
     bool media_overlay_active_ = false;
+    lv_obj_t* update_overlay_ = nullptr;
+    lv_obj_t* update_badge_ = nullptr;
+    lv_obj_t* update_icon_lbl_ = nullptr;
+    lv_obj_t* update_pct_lbl_ = nullptr;
+    lv_obj_t* update_bar_ = nullptr;
+    lv_obj_t* update_cur_lbl_ = nullptr;
+    lv_obj_t* update_new_lbl_ = nullptr;
+    lv_obj_t* update_note_lbl_ = nullptr;
+    lv_obj_t* update_sub_lbl_ = nullptr;
+    lv_obj_t* update_wifi_lbl_ = nullptr;
+    lv_obj_t* update_bat_lbl_ = nullptr;
 
     void InitializeLcdThemes();
     void ShowEmotion();
@@ -60,6 +71,9 @@ public:
     // Set whether to hide chat messages/subtitles
     virtual void SetHideSubtitle(bool hide) override;
     virtual void SetMediaOverlayActive(bool active) override;
+    virtual void ShowSystemUpdate(int stage, int progress, const std::string& cur_ver,
+                                  const std::string& new_ver, const std::string& note) override;
+    virtual void ClearSystemUpdate() override;
 };
 
 // SPI LCD display

@@ -3,6 +3,7 @@
 #include "gif/lvgl_gif.h"
 #include "lvgl_theme.h"
 #include "settings.h"
+#include "globy_host_if.h"
 
 #include <esp_err.h>
 #include <esp_heap_caps.h>
@@ -336,6 +337,10 @@ LcdDisplay::~LcdDisplay() {
 
     if (preview_image_ != nullptr) {
         lv_obj_del(preview_image_);
+    }
+    if (update_overlay_ != nullptr) {
+        lv_obj_del(update_overlay_);
+        update_overlay_ = nullptr;
     }
     if (chat_message_label_ != nullptr) {
         lv_obj_del(chat_message_label_);
@@ -1252,6 +1257,11 @@ bool LcdDisplay::SetEmotion(const char* emotion) {
             gif_controller_->Stop();
             gif_controller_.reset();
         }
+        const bool is_upgrade_icon = (emotion != nullptr &&
+            (strcmp(emotion, "download") == 0 || strcmp(emotion, "cloud_download") == 0));
+        lv_obj_set_style_transform_pivot_x(emoji_label_, LV_PCT(50), 0);
+        lv_obj_set_style_transform_pivot_y(emoji_label_, LV_PCT(50), 0);
+        lv_obj_set_style_transform_scale(emoji_label_, is_upgrade_icon ? 420 : 256, 0);
         lv_obj_set_style_text_font(emoji_label_, emotion_font, 0);
         lv_label_set_text(emoji_label_, utf8);
         emotion_uses_image_ = false;
@@ -1540,5 +1550,207 @@ void LcdDisplay::SetMediaOverlayActive(bool active) {
         if (current_theme_ != nullptr) {
             SetTheme(current_theme_);
         }
+    }
+}
+
+void LcdDisplay::ClearSystemUpdate() {
+    DisplayLockGuard lock(this);
+    if (update_overlay_ != nullptr) {
+        lv_obj_del(update_overlay_);
+        update_overlay_ = nullptr;
+        update_badge_ = nullptr;
+        update_icon_lbl_ = nullptr;
+        update_pct_lbl_ = nullptr;
+        update_bar_ = nullptr;
+        update_cur_lbl_ = nullptr;
+        update_new_lbl_ = nullptr;
+        update_note_lbl_ = nullptr;
+        update_sub_lbl_ = nullptr;
+        update_wifi_lbl_ = nullptr;
+        update_bat_lbl_ = nullptr;
+    }
+}
+
+void LcdDisplay::ShowSystemUpdate(int stage, int progress, const std::string& cur_ver,
+                                  const std::string& new_ver, const std::string& note) {
+    DisplayLockGuard lock(this);
+    LvglTheme* lvgl_theme = static_cast<LvglTheme*>(current_theme_);
+    if (lvgl_theme == nullptr) {
+        return;
+    }
+
+#ifdef CONFIG_DEFAULT_THEME_VAL
+    int default_theme = CONFIG_DEFAULT_THEME_VAL;
+#else
+    int default_theme = 1;
+#endif
+    Settings theme_settings("idle_screen", false);
+    int theme_id = theme_settings.GetInt("theme", default_theme);
+    const auto& ui_pal = globy::GetGlobyUiPalette(theme_id);
+
+    const lv_color_t bg_col = lv_color_hex(ui_pal.is_dark ? ui_pal.bg_top : ui_pal.card_bg);
+    const lv_color_t text_pri = lv_color_hex(ui_pal.text_primary);
+    const lv_color_t text_sec = lv_color_hex(ui_pal.text_secondary);
+    const lv_color_t accent = lv_color_hex(ui_pal.accent);
+    const lv_color_t track_col = lv_color_hex(ui_pal.back_sel_bg);
+
+    if (update_overlay_ == nullptr) {
+        auto screen = lv_screen_active();
+        auto icon_font = lvgl_theme->icon_font()->font();
+        auto large_icon_font = lvgl_theme->large_icon_font()->font();
+
+        update_overlay_ = lv_obj_create(screen);
+        lv_obj_set_size(update_overlay_, LV_HOR_RES, LV_VER_RES);
+        lv_obj_align(update_overlay_, LV_ALIGN_CENTER, 0, 0);
+        lv_obj_set_style_bg_color(update_overlay_, bg_col, 0);
+        lv_obj_set_style_bg_opa(update_overlay_, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(update_overlay_, 0, 0);
+        lv_obj_set_style_radius(update_overlay_, 0, 0);
+        lv_obj_set_style_pad_all(update_overlay_, 0, 0);
+        lv_obj_clear_flag(update_overlay_, LV_OBJ_FLAG_SCROLLABLE);
+
+        update_wifi_lbl_ = lv_label_create(update_overlay_);
+        lv_obj_set_style_text_font(update_wifi_lbl_, icon_font, 0);
+        lv_obj_set_style_text_color(update_wifi_lbl_, text_sec, 0);
+        lv_obj_align(update_wifi_lbl_, LV_ALIGN_TOP_LEFT, 22, 16);
+
+        lv_obj_t* title_lbl = lv_label_create(update_overlay_);
+        lv_obj_set_width(title_lbl, LV_HOR_RES - 84);
+        lv_obj_set_style_text_align(title_lbl, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_font(title_lbl, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(title_lbl, text_pri, 0);
+        lv_label_set_text(title_lbl, "System Update");
+        lv_obj_align(title_lbl, LV_ALIGN_TOP_MID, 0, 16);
+
+        update_bat_lbl_ = lv_label_create(update_overlay_);
+        lv_obj_set_style_text_font(update_bat_lbl_, icon_font, 0);
+        lv_obj_set_style_text_color(update_bat_lbl_, text_sec, 0);
+        lv_label_set_text(update_bat_lbl_, battery_label_ ? lv_label_get_text(battery_label_) : "");
+        lv_obj_align(update_bat_lbl_, LV_ALIGN_TOP_RIGHT, -22, 16);
+
+        update_badge_ = lv_obj_create(update_overlay_);
+        lv_obj_set_size(update_badge_, 54, 54);
+        lv_obj_align(update_badge_, LV_ALIGN_CENTER, 0, -60);
+        lv_obj_set_style_radius(update_badge_, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(update_badge_, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(update_badge_, 0, 0);
+        lv_obj_set_style_pad_all(update_badge_, 0, 0);
+        lv_obj_clear_flag(update_badge_, LV_OBJ_FLAG_SCROLLABLE);
+
+        update_icon_lbl_ = lv_label_create(update_badge_);
+        lv_obj_set_style_text_font(update_icon_lbl_, large_icon_font, 0);
+        lv_obj_set_style_transform_pivot_x(update_icon_lbl_, LV_PCT(50), 0);
+        lv_obj_set_style_transform_pivot_y(update_icon_lbl_, LV_PCT(50), 0);
+        lv_obj_set_style_transform_scale(update_icon_lbl_, 340, 0);
+        lv_obj_center(update_icon_lbl_);
+
+        update_pct_lbl_ = lv_label_create(update_overlay_);
+        lv_obj_set_width(update_pct_lbl_, LV_HOR_RES);
+        lv_obj_set_style_text_align(update_pct_lbl_, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_font(update_pct_lbl_, &lv_font_montserrat_28, 0);
+        lv_obj_align(update_pct_lbl_, LV_ALIGN_CENTER, 0, -10);
+
+        update_bar_ = lv_bar_create(update_overlay_);
+        lv_obj_set_size(update_bar_, 192, 14);
+        lv_obj_align(update_bar_, LV_ALIGN_CENTER, 0, 24);
+        lv_bar_set_range(update_bar_, 0, 100);
+        lv_obj_set_style_radius(update_bar_, 7, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(update_bar_, track_col, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(update_bar_, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_radius(update_bar_, 7, LV_PART_INDICATOR);
+        lv_obj_set_style_bg_opa(update_bar_, LV_OPA_COVER, LV_PART_INDICATOR);
+
+        update_cur_lbl_ = lv_label_create(update_overlay_);
+        lv_obj_set_style_text_font(update_cur_lbl_, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(update_cur_lbl_, text_sec, 0);
+        lv_obj_align(update_cur_lbl_, LV_ALIGN_LEFT_MID, 24, 50);
+
+        update_new_lbl_ = lv_label_create(update_overlay_);
+        lv_obj_set_style_text_font(update_new_lbl_, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_align(update_new_lbl_, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_align(update_new_lbl_, LV_ALIGN_RIGHT_MID, -24, 50);
+
+        update_note_lbl_ = lv_label_create(update_overlay_);
+        lv_obj_set_width(update_note_lbl_, LV_HOR_RES - 32);
+        lv_obj_set_style_text_align(update_note_lbl_, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_font(update_note_lbl_, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(update_note_lbl_, text_sec, 0);
+        lv_label_set_long_mode(update_note_lbl_, LV_LABEL_LONG_DOT);
+        lv_obj_align(update_note_lbl_, LV_ALIGN_CENTER, 0, 82);
+
+        update_sub_lbl_ = lv_label_create(update_overlay_);
+        lv_obj_set_width(update_sub_lbl_, LV_HOR_RES - 32);
+        lv_obj_set_style_text_align(update_sub_lbl_, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_font(update_sub_lbl_, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_color(update_sub_lbl_, text_pri, 0);
+        lv_obj_align(update_sub_lbl_, LV_ALIGN_CENTER, 0, 102);
+    }
+
+    lv_obj_move_foreground(update_overlay_);
+
+    const int pct = std::clamp(progress, 0, 100);
+    const lv_color_t green_fg = lv_color_hex(0x22C55E);
+    const lv_color_t green_bg = lv_color_hex(ui_pal.is_dark ? 0x14532D : 0xDCFCE7);
+    const lv_color_t red_fg = lv_color_hex(0xEF4444);
+    const lv_color_t red_bg = lv_color_hex(ui_pal.is_dark ? 0x7F1D1D : 0xFEE2E2);
+
+    if (update_wifi_lbl_) {
+        const char* wifi_txt = (stage == 3)
+            ? MATERIAL_SYMBOLS_WIFI_OFF
+            : (network_label_ && lv_label_get_text(network_label_)[0] ? lv_label_get_text(network_label_) : MATERIAL_SYMBOLS_WIFI);
+        lv_label_set_text(update_wifi_lbl_, wifi_txt);
+    }
+
+    if (stage == 0 || stage == 1) {
+        lv_obj_set_style_bg_color(update_badge_, lv_color_hex(ui_pal.back_bg), 0);
+        lv_obj_set_style_text_color(update_icon_lbl_, accent, 0);
+        lv_label_set_text(update_icon_lbl_, stage == 1 ? MATERIAL_SYMBOLS_CHECK_CIRCLE : MATERIAL_SYMBOLS_DOWNLOAD);
+
+        char pct_buf[12];
+        snprintf(pct_buf, sizeof(pct_buf), "%d%%", stage == 1 ? 100 : pct);
+        lv_obj_set_style_text_color(update_pct_lbl_, text_pri, 0);
+        lv_label_set_text(update_pct_lbl_, pct_buf);
+
+        lv_obj_clear_flag(update_bar_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_color(update_bar_, accent, LV_PART_INDICATOR);
+        lv_bar_set_value(update_bar_, stage == 1 ? 100 : pct, LV_ANIM_OFF);
+
+        lv_label_set_text_fmt(update_cur_lbl_, "Current: %s", cur_ver.c_str());
+        lv_obj_set_style_text_color(update_new_lbl_, text_pri, 0);
+        lv_label_set_text_fmt(update_new_lbl_, "New: %s", new_ver.c_str());
+        lv_label_set_text(update_note_lbl_, note.empty() ? (stage == 1 ? "Verifying firmware..." : "Downloading...") : note.c_str());
+        lv_label_set_text(update_sub_lbl_, "Do not turn off");
+    } else if (stage == 2) {
+        lv_obj_set_style_bg_color(update_badge_, green_bg, 0);
+        lv_obj_set_style_text_color(update_icon_lbl_, green_fg, 0);
+        lv_label_set_text(update_icon_lbl_, MATERIAL_SYMBOLS_CHECK_CIRCLE);
+
+        lv_obj_set_style_text_color(update_pct_lbl_, green_fg, 0);
+        lv_label_set_text(update_pct_lbl_, "Done!");
+
+        lv_obj_clear_flag(update_bar_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_color(update_bar_, green_fg, LV_PART_INDICATOR);
+        lv_bar_set_value(update_bar_, 100, LV_ANIM_OFF);
+
+        lv_label_set_text_fmt(update_cur_lbl_, "Previous: %s", cur_ver.c_str());
+        lv_obj_set_style_text_color(update_new_lbl_, green_fg, 0);
+        lv_label_set_text_fmt(update_new_lbl_, "Installed: %s", new_ver.c_str());
+        lv_label_set_text(update_note_lbl_, note.empty() ? "Update successful" : note.c_str());
+        lv_label_set_text(update_sub_lbl_, "Rebooting...");
+    } else {
+        lv_obj_set_style_bg_color(update_badge_, red_bg, 0);
+        lv_obj_set_style_text_color(update_icon_lbl_, red_fg, 0);
+        lv_label_set_text(update_icon_lbl_, MATERIAL_SYMBOLS_CANCEL);
+
+        lv_obj_set_style_text_color(update_pct_lbl_, red_fg, 0);
+        lv_label_set_text(update_pct_lbl_, "Failed");
+
+        lv_obj_add_flag(update_bar_, LV_OBJ_FLAG_HIDDEN);
+
+        lv_label_set_text_fmt(update_cur_lbl_, "Current: %s", cur_ver.c_str());
+        lv_obj_set_style_text_color(update_new_lbl_, text_pri, 0);
+        lv_label_set_text_fmt(update_new_lbl_, "New: %s", new_ver.c_str());
+        lv_label_set_text(update_note_lbl_, note.empty() ? "Upgrade failed" : note.c_str());
+        lv_label_set_text(update_sub_lbl_, "Restarting...");
     }
 }

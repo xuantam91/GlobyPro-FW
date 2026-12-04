@@ -64,6 +64,16 @@ public:
     virtual bool SupportsGuiOperations() const { return false; }
     virtual void SetHideSubtitle(bool hide) { (void)hide; }
     virtual void SetMediaOverlayActive(bool active) { (void)active; }
+    // stage: 0 = Downloading, 1 = Verifying, 2 = Done, 3 = Error
+    virtual void ShowSystemUpdate(int stage, int progress, const std::string& cur_ver,
+                                  const std::string& new_ver, const std::string& note) {
+        (void)stage;
+        (void)progress;
+        (void)cur_ver;
+        (void)new_ver;
+        (void)note;
+    }
+    virtual void ClearSystemUpdate() {}
     virtual bool InsertAnimDialog(const char* name, uint32_t duration_ms) {
         (void)name;
         (void)duration_ms;
