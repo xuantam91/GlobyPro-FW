@@ -1,6 +1,13 @@
-# GLOBY Firmware (Base: Xiaozhi ESP32 v2.6.0)
+# GLOBY Firmware v2.6.2 (Base: Xiaozhi ESP32 v2.6.0)
 
-> Kiến trúc **Minimal-Hook + ESP-IDF Components (`components/globy_*`)** giúp tách biệt hoàn toàn tính năng GLOBY khỏi core upstream (`main/`), hỗ trợ nâng cấp lên `v2.7`/`v2.8` nhanh chóng và hỗ trợ cả phần cứng **Jiuchuan-S3 V1 (`Globy Pro`)** & **V2 (`Globy Duo`)**.
+> Kiến trúc **Minimal-Hook + ESP-IDF Components (`components/globy_*`)** giúp tách biệt hoàn toàn tính năng GLOBY khỏi core upstream (`main/`), hỗ trợ nâng cấp nhanh và hỗ trợ cả phần cứng **Jiuchuan-S3 V1 (`Globy Pro`)** & **V2 (`Globy Duo`)**.
+
+📚 **Tài liệu tổng hợp đầy đủ (Tính năng, UI, Cài đặt cố định, Debug & Build/Release):** [docs/GLOBY_V2.6.2_OVERVIEW.md](docs/GLOBY_V2.6.2_OVERVIEW.md)
+
+## Tổng hợp nhanh bản v2.6.2 (Cố định)
+- **Âm thanh & Khởi động:** Âm lượng mặc định **70% UI** (`output_volume_ = 56`), khóa nút `Vol+`/`Vol-` khi đang chọn chế độ lúc boot, quản lý PA `GPIO_NUM_42` tập trung & tắt PA/output trước khi `esp_restart()` (hết tiếng "bụp").
+- **MAC & MAC+1 OTA:** `Globy_Pro_v2.6.2_V1_OTA_MAC_and_MAC+1.bin` luôn build từ `build_v1_mac1` (`CONFIG_CHANGED_MAC_ADDRESS=y`) qua `./scripts/build_globy_260.sh`.
+- **Giao diện UI:** Menu `Setting -> Appearance`, màn hình chỉnh `Volume` / `Brightness` 10 vạch pill bước **5%** (tạo/hủy động 0 RAM dư), màn hình kích hoạt QR `https://app.globy.tech` Dark Premium, và màn hình `System Update` (OTA) 4 trạng thái theo theme.
 
 ## Tổng thể thay đổi & Tiến độ triển khai
 
