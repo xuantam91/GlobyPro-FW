@@ -6,10 +6,12 @@
 
 ## 1. Phần cứng & Biến thể hỗ trợ
 
-| Dòng sản phẩm | Board / SDKConfig | Audio Codec | PA Pin | Ghi chú |
-|---|---|---|---|---|
-| **Globy Pro (V1)** | `jiuchuan-s3-globy` (`sdkconfig.jiuchuan_v1`) | `Es8311AudioCodec` | `GPIO_NUM_42` | Hỗ trợ cả `mac-origin` và `mac-plus-1` (`CONFIG_CHANGED_MAC_ADDRESS=y`) |
-| **Globy Duo (V2)** | `jiuchuan-s3-globy` (`sdkconfig.jiuchuan_v2`) | `JiuchuanAudioCodec` (`BoxAudioCodec`) | `GPIO_NUM_42` | `mac-origin` (Pink & Yellow) |
+| Dòng sản phẩm | Board / SDKConfig | Audio Codec | Nguồn & Sạc | Nút nguồn `GPIO3` | Ghi chú OTA |
+|---|---|---|---|---|---|
+| **Globy Pro (V1)** | `jiuchuan-s3-globy` (`sdkconfig.jiuchuan_v1`) | `Es8311AudioCodec` (1-Mic) | `PWR_EN=GPIO5`, `ADC=GPIO4` | Kéo xuống nội (`INPUT_PULLDOWN`) | `PROJECT_VER=2.6.2`, OTA `Globy_Pro_v2.6.2_V1_OTA_MAC_and_MAC+1.bin` |
+| **Globy Duo (V2)** | `jiuchuan-s3-globy` (`sdkconfig.jiuchuan_v2`) | `JiuchuanAudioCodec` (`ES8311 + ES7210`) | `PWR_EN=GPIO15`, `VBAT=GPIO4`, `VBUS=GPIO5`, `DONE=GPIO16` | Không kéo nội (`GPIO_PULLDOWN_DISABLE`, dùng mạch kéo ngoài) | `PROJECT_VER=2.6.2-V2`, OTA `Globy_Duo_v2.6.2-V2_OTA.bin` |
+
+> **Cảnh báo OTA:** Tuyệt đối **không nạp nhầm file OTA V1 cho máy Duo V2** (và ngược lại). Trên V2, `GPIO5` là chân đo áp sạc `VBUS` chứ không phải `PWR_EN`, và `GPIO3` dùng mạch phân áp ngoài — nạp nhầm V1 lên V2 sẽ làm mất báo sạc và liệt nút nguồn.
 
 - **Màn hình:** LCD `240 × 284` (driver `JD9853`, bo góc), LVGL pool `2560KB` + image cache `2MB` trong PSRAM (`8MB` Octal PSRAM).
 - **Lưu trữ:** Flash `16MB` (`app0` tại `0x20000`, `ota_1` tại `0x510000`, `assets` tại `0x800000`), hỗ trợ thẻ nhớ microSD `/sdcard`.
@@ -65,6 +67,17 @@ Core upstream trong `main/` được giữ tối giản, giao tiếp với các 
   - `2`: Pastel Blue (`0x9EC5E6`)
   - `3`: Butter Yellow (`0xFCE89B`)
   - `4`: Dark Premium (`0x11243B`)
+
+### 3.6. Cấu hình Audio & Microphone trên Globy Duo (V2)
+- **File:** [main/audio/codecs/box_audio_codec.cc](file:///Users/tamtran/Documents/WorkSpace/Globy/FW/Globy-Pro/xiaozhi-esp32-2.6.0-Globy/main/audio/codecs/box_audio_codec.cc), [main/audio/engines/afe_audio_engine.cc](file:///Users/tamtran/Documents/WorkSpace/Globy/FW/Globy-Pro/xiaozhi-esp32-2.6.0-Globy/main/audio/engines/afe_audio_engine.cc)
+- Phần cứng V2 dùng `ES7210` (I2S TDM 4 slot) + `ES8311` (DAC phát).
+- Hiện tại cả `2.0.3-V2`, `2.5.2` và `2.6.2-V2` đều chạy layout **`MR` (`1 microphone + 1 playback reference`)** với pipeline AFE: `AEC (FD_LOW_COST, NLP_VERY_AGGRESSIVE)` → `VAD (WebRTC)` → `WakeNet (wn9_hitelly_tts)`.
+- Để nâng cấp lên **`MMR` (2 mic beamforming + 1 reference)** trong tương lai, cần đo kiểm tra chính xác slot TDM vật lý của mic 2 trên PCB V2 (`MIC2` vs `MIC4` trong thứ tự TDM `MIC1, MIC3, MIC2, MIC4`) trước khi mở thêm mask ở `BoxAudioCodec::EnableInput()`.
+
+### 3.7. Icon Pin FontAwesome & Đổi màu động (`lv_font_globy_battery_20`)
+- **File:** [components/globy_host_if/include/globy_battery_icon.h](file:///Users/tamtran/Documents/WorkSpace/Globy/FW/Globy-Pro/xiaozhi-esp32-2.6.0-Globy/components/globy_host_if/include/globy_battery_icon.h), [components/globy_host_if/src/lv_font_globy_battery_20.c](file:///Users/tamtran/Documents/WorkSpace/Globy/FW/Globy-Pro/xiaozhi-esp32-2.6.0-Globy/components/globy_host_if/src/lv_font_globy_battery_20.c)
+- Trích xuất 6 glyph pin `23×13px` chuẩn `font_awesome_20_4` (`EMPTY`, `1Q`, `HALF`, `3Q`, `FULL`, `BOLT`) dùng chung cho cả `IdleScreen` và `LvglDisplay`.
+- Màu tự động: **Đang sạc / Pin ≥ 50%** = Xanh lá, **20–49%** = Vàng cam, **< 20%** = Đỏ. Trên V2, chân `GPIO16` (`LGS4056HEP DONE`) tự động tắt tia sét và chuyển sang pin đầy khi sạc xong.
 
 ---
 

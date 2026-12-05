@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
+# ==============================================================================
+# Globy Pro (V1) & Globy Duo (V2) Unified Release Build Script
+#   - v1 -> Globy Pro (sdkconfig.jiuchuan_v1, PROJECT_VER=2.6.2)
+#   - v2 -> Globy Duo (sdkconfig.jiuchuan_v2, PROJECT_VER=2.6.2-V2)
+# Usage: ./scripts/build_globy_260.sh [v1|v2|all] [mac-origin|mac-plus-1|all]
+# ==============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

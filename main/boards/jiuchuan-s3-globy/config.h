@@ -1,6 +1,24 @@
 #ifndef _BOARD_CONFIG_H_
 #define _BOARD_CONFIG_H_
 
+/**
+ * @file config.h
+ * @brief Hardware pinout for Globy Pro (Jiuchuan S3 V1) & Globy Duo (Jiuchuan S3 V2).
+ *
+ * Variant selection via Kconfig:
+ *   - CONFIG_JIUCHUAN_S3_V1 -> Globy Pro (V1):
+ *       Audio : ES8311 1-Mic + Playback
+ *       Power : PWR_EN=GPIO5, PWR_ADC=GPIO4, PWR_BTN=GPIO3 (internal pulldown)
+ *       LCD   : DISPLAY_MIRROR_X=true (GC9301 / JD9853)
+ *   - CONFIG_JIUCHUAN_S3_V2 -> Globy Duo (V2):
+ *       Audio : ES8311 (DAC) + ES7210 (4-ch TDM ADC, 2-Mic hardware + AEC ref)
+ *       Power : PWR_EN=GPIO15, VBAT=GPIO4, VBUS=GPIO5, DONE=GPIO16, PWR_BTN=GPIO3 (external pulldown)
+ *       LCD   : DISPLAY_MIRROR_X=false (JD9853)
+ *
+ * IMPORTANT: Never flash V1 OTA onto a V2 board (or vice versa) — GPIO5 is PWR_EN on V1
+ *            but VBUS_ADC on V2, and GPIO3 pull-down differs between V1 and V2.
+ */
+
 #include <driver/gpio.h>
 
 #ifdef CONFIG_SD_CARD_MMC_INTERFACE

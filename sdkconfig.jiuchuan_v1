@@ -1,2 +1,8 @@
+# ==============================================================================
+# Globy Pro (Jiuchuan S3 V1)
+# - Audio: ES8311 (1-Mic + Playback)
+# - Power: PWR_EN=GPIO5, VBAT_ADC=GPIO4, PWR_BTN=GPIO3 (internal pulldown)
+# - Build: ./scripts/build_globy_260.sh v1 [mac-origin|mac-plus-1|all]
+# ==============================================================================
 CONFIG_JIUCHUAN_S3_V1=y
 # CONFIG_JIUCHUAN_S3_V2 is not set

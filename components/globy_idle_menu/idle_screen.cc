@@ -1,6 +1,7 @@
 #include "idle_screen.h"
 #include "idle_ui_assets.h"
 #include "globy_host_if.h"
+#include "globy_battery_icon.h"
 #include "globy_vi_fonts.h"
 #include "globy_bridge.h"
 #include "globy_focus.h"
@@ -1253,10 +1254,10 @@ void IdleScreen::CreateIdleScreenUI() {
     lv_label_set_text(wifi_icon_label_, MATERIAL_SYMBOLS_WIFI);
 
     battery_icon_label_ = lv_label_create(idle_container_);
-    lv_obj_set_style_text_font(battery_icon_label_, icon_font, 0);
-    lv_obj_set_style_text_color(battery_icon_label_, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_text_font(battery_icon_label_, &lv_font_globy_battery_20, 0);
+    lv_obj_set_style_text_color(battery_icon_label_, lv_color_hex(0x16A34A), 0);
     lv_obj_align(battery_icon_label_, LV_ALIGN_TOP_RIGHT, -22, 16);
-    lv_label_set_text(battery_icon_label_, MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_FULL);
+    lv_label_set_text(battery_icon_label_, GLOBY_BATT_FULL);
 
     // 2) Brand logo
     logo_img_ = lv_label_create(idle_container_);
@@ -1729,8 +1730,12 @@ void IdleScreen::ApplyThemeStyles() {
     if (wifi_icon_label_ != nullptr) {
         lv_obj_set_style_text_color(wifi_icon_label_, lv_color_hex(standby_secondary), 0);
     }
-    if (battery_icon_label_ != nullptr) {
-        lv_obj_set_style_text_color(battery_icon_label_, lv_color_hex(standby_secondary), 0);
+    if (battery_icon_label_ != nullptr && host_) {
+        int bl = 0; bool chg = false; bool dis = false;
+        if (host_->GetBatteryLevel(bl, chg, dis)) {
+            const uint32_t col = globy::GetGlobyBatteryColorHex(bl, chg, current_theme_ == Theme::Dark);
+            lv_obj_set_style_text_color(battery_icon_label_, lv_color_hex(col), 0);
+        }
     }
     if (logo_img_ != nullptr) {
         lv_obj_set_style_text_color(logo_img_, lv_color_hex(standby_primary), 0);
@@ -2122,11 +2127,13 @@ void IdleScreen::UpdateDisplay() {
         bool charging = false;
         bool discharging = false;
         if (host_->GetBatteryLevel(battery_level, charging, discharging)) {
-            const char* icon = GetBatteryIconByLevel(battery_level, charging);
+            const char* icon = globy::GetGlobyBatteryIcon(battery_level, charging);
+            const uint32_t col = globy::GetGlobyBatteryColorHex(battery_level, charging, current_theme_ == Theme::Dark);
             if (icon != last_bat_icon_cache_) {
                 last_bat_icon_cache_ = icon;
                 lv_label_set_text(battery_icon_label_, icon);
             }
+            lv_obj_set_style_text_color(battery_icon_label_, lv_color_hex(col), 0);
         }
     }
 

@@ -10,6 +10,7 @@
 #include "audio_codec.h"
 #include "board.h"
 #include "dynamic_glyph_cache.h"
+#include "globy_battery_icon.h"
 #include "globy_host_if.h"
 #include "jpg/image_to_jpeg.h"
 #include "lvgl_display.h"
@@ -241,34 +242,23 @@ void LvglDisplay::UpdateStatusBar(bool update_all) {
     bool charging, discharging;
     const char* icon = nullptr;
     if (board.GetBatteryLevel(battery_level, charging, discharging)) {
-        if (charging) {
-            icon = MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_BOLT;
-        } else {
-            const char* levels[] = {
-                MATERIAL_SYMBOLS_BATTERY_ANDROID_0,
-                MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_1,
-                MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_2,
-                MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_3,
-                MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_4,
-                MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_5,
-                MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_6,
-                MATERIAL_SYMBOLS_BATTERY_ANDROID_FRAME_FULL,
-            };
-            int level_index = battery_level <= 0
-                                  ? 0
-                                  : (battery_level >= 100 ? 7 : 1 + ((battery_level - 1) * 6 / 99));
-            icon = levels[level_index];
-        }
+        icon = globy::GetGlobyBatteryIcon(battery_level, charging);
+        const bool is_dark = (current_theme_ != nullptr && current_theme_->name() == "dark");
+        const uint32_t col = globy::GetGlobyBatteryColorHex(battery_level, charging, is_dark);
         DisplayLockGuard lock(this);
-        if (battery_label_ != nullptr && battery_icon_ != icon) {
-            battery_icon_ = icon;
-            lv_label_set_text(battery_label_, battery_icon_);
+        if (battery_label_ != nullptr) {
+            lv_obj_set_style_text_font(battery_label_, &lv_font_globy_battery_20, 0);
+            lv_obj_set_style_text_color(battery_label_, lv_color_hex(col), 0);
+            if (battery_icon_ != icon) {
+                battery_icon_ = icon;
+                lv_label_set_text(battery_label_, battery_icon_);
+            }
         }
 
         // Check low battery popup only when clock tick event is triggered
         // Because when initializing, the battery level is not ready yet.
         if (low_battery_popup_ != nullptr && !update_all) {
-            if (strcmp(icon, MATERIAL_SYMBOLS_BATTERY_ANDROID_0) == 0 && discharging) {
+            if (strcmp(icon, GLOBY_BATT_EMPTY) == 0 && discharging) {
                 if (lv_obj_has_flag(low_battery_popup_,
                                     LV_OBJ_FLAG_HIDDEN)) {  // Show if low battery popup is hidden
                     lv_obj_remove_flag(low_battery_popup_, LV_OBJ_FLAG_HIDDEN);

@@ -238,11 +238,15 @@ private:
 #endif
         power_manager_->OnChargingStatusChanged([this](bool is_charging) {
             Application::GetInstance().Schedule([this, is_charging]() {
-                if (!power_save_timer_) return;
-                Settings pwr_s("power", false);
-                Settings wifi_s("wifi", false);
-                bool save_en = pwr_s.GetBool("save_en", wifi_s.GetBool("sleep_mode", true));
-                power_save_timer_->SetEnabled(!is_charging && save_en);
+                if (power_save_timer_) {
+                    Settings pwr_s("power", false);
+                    Settings wifi_s("wifi", false);
+                    bool save_en = pwr_s.GetBool("save_en", wifi_s.GetBool("sleep_mode", true));
+                    power_save_timer_->SetEnabled(!is_charging && save_en);
+                }
+                if (auto* disp = GetDisplay()) {
+                    disp->UpdateStatusBar(true);
+                }
             });
         });
     }
@@ -344,9 +348,6 @@ private:
     void InitializeButtons() {
         static bool pwrbutton_unreleased = false;
 
-        if (gpio_get_level(GPIO_NUM_3) == 1) {
-            pwrbutton_unreleased = true;
-        }
         // 配置GPIO
         ESP_LOGI(TAG, "Configuring power button GPIO");
 #ifdef CONFIG_JIUCHUAN_S3_V2
@@ -360,6 +361,10 @@ private:
 #else
         GpioManager::Config(GPIO_NUM_3, GpioManager::GpioMode::INPUT_PULLDOWN);
 #endif
+        vTaskDelay(pdMS_TO_TICKS(2));
+        if (gpio_get_level(GPIO_NUM_3) == 1) {
+            pwrbutton_unreleased = true;
+        }
 
         boot_button_.OnClick([this]() {
             auto& app = Application::GetInstance();
@@ -687,7 +692,7 @@ private:
 public:
     JiuchuanDevBoard() :
         boot_button_(BOOT_BUTTON_GPIO),
-        pwr_button_(PWR_BUTTON_GPIO,true),
+        pwr_button_(PWR_BUTTON_GPIO, true, 1500, 180),
         wifi_button(WIFI_BUTTON_GPIO, false, 450),
         cmd_button(CMD_BUTTON_GPIO, false, 450) {
 

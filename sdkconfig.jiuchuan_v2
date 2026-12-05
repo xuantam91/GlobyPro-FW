@@ -1,2 +1,8 @@
+# ==============================================================================
+# Globy Duo (Jiuchuan S3 V2)
+# - Audio: ES8311 (DAC) + ES7210 (4-ch ADC TDM, dual-mic hardware + AEC ref)
+# - Power: PWR_EN=GPIO15, VBAT_ADC=GPIO4, VBUS_ADC=GPIO5, DONE=GPIO16, PWR_BTN=GPIO3 (external pulldown)
+# - Build: ./scripts/build_globy_260.sh v2 mac-origin
+# ==============================================================================
 # CONFIG_JIUCHUAN_S3_V1 is not set
 CONFIG_JIUCHUAN_S3_V2=y
