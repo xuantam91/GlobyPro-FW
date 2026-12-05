@@ -2,7 +2,7 @@
 # ==============================================================================
 # Globy Pro (V1) & Globy Duo (V2) Unified Release Build Script
 #   - v1 -> Globy Pro (sdkconfig.jiuchuan_v1, PROJECT_VER=2.6.2)
-#   - v2 -> Globy Duo (sdkconfig.jiuchuan_v2, PROJECT_VER=2.6.2-V2)
+#   - v2 -> Globy Duo (sdkconfig.jiuchuan_v2, PROJECT_VER=2.6.2-R2)
 # Usage: ./scripts/build_globy_260.sh [v1|v2|all] [mac-origin|mac-plus-1|all]
 # ==============================================================================
 set -euo pipefail
@@ -56,7 +56,7 @@ build_variant() {
   elif [[ "$variant" == "v2" ]]; then
     build_dir="build_v2"
     board_cfg="sdkconfig.jiuchuan_v2"
-    proj_ver="${FW_VER}-V2"
+    proj_ver="${FW_VER}-R2"
   else
     echo "Unknown variant: $variant (expected v1 | v2 | all)"
     exit 1
@@ -90,9 +90,9 @@ build_variant() {
       merge_full "$PROJECT_DIR/$build_dir" "$PROJECT_DIR/assets_bin/Assets-Rose-HiTelly.bin" "$DIST_DIR/Globy_Pro_v${FW_VER}_V1_mac-origin_Rose_Full_0x0.bin"
     fi
   else
-    cp "$PROJECT_DIR/$build_dir/xiaozhi.bin" "$DIST_DIR/Globy_Duo_v${FW_VER}-V2_OTA.bin"
-    merge_full "$PROJECT_DIR/$build_dir" "$PROJECT_DIR/assets_bin/Assets-Rose-HiTelly.bin" "$DIST_DIR/Globy_Duo_v${FW_VER}-V2_${mac_mode}_Pink_Full_0x0.bin"
-    merge_full "$PROJECT_DIR/$build_dir" "$PROJECT_DIR/assets_bin/Assets-Yellow-HiTelly.bin" "$DIST_DIR/Globy_Duo_v${FW_VER}-V2_${mac_mode}_Yellow_Full_0x0.bin"
+    cp "$PROJECT_DIR/$build_dir/xiaozhi.bin" "$DIST_DIR/Globy_Duo_v${FW_VER}-R2_OTA.bin"
+    merge_full "$PROJECT_DIR/$build_dir" "$PROJECT_DIR/assets_bin/Assets-Rose-HiTelly.bin" "$DIST_DIR/Globy_Duo_v${FW_VER}-R2_${mac_mode}_Pink_Full_0x0.bin"
+    merge_full "$PROJECT_DIR/$build_dir" "$PROJECT_DIR/assets_bin/Assets-Yellow-HiTelly.bin" "$DIST_DIR/Globy_Duo_v${FW_VER}-R2_${mac_mode}_Yellow_Full_0x0.bin"
   fi
 }
 

@@ -9,7 +9,7 @@
 | Dòng sản phẩm | Board / SDKConfig | Audio Codec | Nguồn & Sạc | Nút nguồn `GPIO3` | Ghi chú OTA |
 |---|---|---|---|---|---|
 | **Globy Pro (V1)** | `jiuchuan-s3-globy` (`sdkconfig.jiuchuan_v1`) | `Es8311AudioCodec` (1-Mic) | `PWR_EN=GPIO5`, `ADC=GPIO4` | Kéo xuống nội (`INPUT_PULLDOWN`) | `PROJECT_VER=2.6.2`, OTA `Globy_Pro_v2.6.2_V1_OTA_MAC_and_MAC+1.bin` |
-| **Globy Duo (V2)** | `jiuchuan-s3-globy` (`sdkconfig.jiuchuan_v2`) | `JiuchuanAudioCodec` (`ES8311 + ES7210`) | `PWR_EN=GPIO15`, `VBAT=GPIO4`, `VBUS=GPIO5`, `DONE=GPIO16` | Không kéo nội (`GPIO_PULLDOWN_DISABLE`, dùng mạch kéo ngoài) | `PROJECT_VER=2.6.2-V2`, OTA `Globy_Duo_v2.6.2-V2_OTA.bin` |
+| **Globy Duo (V2)** | `jiuchuan-s3-globy` (`sdkconfig.jiuchuan_v2`) | `JiuchuanAudioCodec` (`ES8311 + ES7210`) | `PWR_EN=GPIO15`, `VBAT=GPIO4`, `VBUS=GPIO5`, `DONE=GPIO16` | Không kéo nội (`GPIO_PULLDOWN_DISABLE`, dùng mạch kéo ngoài) | `PROJECT_VER=2.6.2-R2`, OTA `Globy_Duo_v2.6.2-R2_OTA.bin` |
 
 > **Cảnh báo OTA:** Tuyệt đối **không nạp nhầm file OTA V1 cho máy Duo V2** (và ngược lại). Trên V2, `GPIO5` là chân đo áp sạc `VBUS` chứ không phải `PWR_EN`, và `GPIO3` dùng mạch phân áp ngoài — nạp nhầm V1 lên V2 sẽ làm mất báo sạc và liệt nút nguồn.
 
@@ -71,7 +71,7 @@ Core upstream trong `main/` được giữ tối giản, giao tiếp với các 
 ### 3.6. Cấu hình Audio & Microphone trên Globy Duo (V2)
 - **File:** [main/audio/codecs/box_audio_codec.cc](file:///Users/tamtran/Documents/WorkSpace/Globy/FW/Globy-Pro/xiaozhi-esp32-2.6.0-Globy/main/audio/codecs/box_audio_codec.cc), [main/audio/engines/afe_audio_engine.cc](file:///Users/tamtran/Documents/WorkSpace/Globy/FW/Globy-Pro/xiaozhi-esp32-2.6.0-Globy/main/audio/engines/afe_audio_engine.cc)
 - Phần cứng V2 dùng `ES7210` (I2S TDM 4 slot) + `ES8311` (DAC phát).
-- Hiện tại cả `2.0.3-V2`, `2.5.2` và `2.6.2-V2` đều chạy layout **`MR` (`1 microphone + 1 playback reference`)** với pipeline AFE: `AEC (FD_LOW_COST, NLP_VERY_AGGRESSIVE)` → `VAD (WebRTC)` → `WakeNet (wn9_hitelly_tts)`.
+- Hiện tại cả `2.0.3-V2`, `2.5.2` và `2.6.2-R2` đều chạy layout **`MR` (`1 microphone + 1 playback reference`)** với pipeline AFE: `AEC (FD_LOW_COST, NLP_VERY_AGGRESSIVE)` → `VAD (WebRTC)` → `WakeNet (wn9_hitelly_tts)`.
 - Để nâng cấp lên **`MMR` (2 mic beamforming + 1 reference)** trong tương lai, cần đo kiểm tra chính xác slot TDM vật lý của mic 2 trên PCB V2 (`MIC2` vs `MIC4` trong thứ tự TDM `MIC1, MIC3, MIC2, MIC4`) trước khi mở thêm mask ở `BoxAudioCodec::EnableInput()`.
 
 ### 3.7. Icon Pin FontAwesome & Đổi màu động (`lv_font_globy_battery_20`)
@@ -122,9 +122,9 @@ Script đã được cấu hình cố định để xuất đủ 8 file `v2.6.2`
 - `Globy_Pro_v2.6.2_V1_mac-origin_Rose_Full_0x0.bin`
 - `Globy_Pro_v2.6.2_V1_mac-plus-1_Beige_Full_0x0.bin`
 - `Globy_Pro_v2.6.2_V1_mac-plus-1_Rose_Full_0x0.bin`
-- `Globy_Duo_v2.6.2-V2_OTA.bin`
-- `Globy_Duo_v2.6.2-V2_mac-origin_Pink_Full_0x0.bin`
-- `Globy_Duo_v2.6.2-V2_mac-origin_Yellow_Full_0x0.bin`
+- `Globy_Duo_v2.6.2-R2_OTA.bin`
+- `Globy_Duo_v2.6.2-R2_mac-origin_Pink_Full_0x0.bin`
+- `Globy_Duo_v2.6.2-R2_mac-origin_Yellow_Full_0x0.bin`
 
 ### Nạp nhanh qua USB khi debug (giữ nguyên `assets` ở `0x800000`)
 ```bash
